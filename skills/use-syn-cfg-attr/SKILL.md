@@ -102,8 +102,9 @@ configuration queries without relying on every option being visited.
 
 Fallible expansion reports a non-list `cfg_attr` or a nested entry that cannot
 parse as `syn::Meta`. It preserves condition tokens for later parsing and treats
-an empty `cfg_attr()` list as producing no entries. Apply any additional
-consumer syntax requirements separately.
+an empty `cfg_attr()` list as producing no entries. A missing inner guard in
+`cfg_attr(unix, cfg_attr(, foo))` still fails `parse_condition()`. Apply any
+additional consumer syntax requirements separately.
 
 Propagate `syn::Error` from expansion, `parse_args`, and `parse_condition`
 through the consumer's existing diagnostic path.

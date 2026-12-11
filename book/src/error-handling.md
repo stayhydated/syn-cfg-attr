@@ -41,7 +41,8 @@ Argument and condition parsing remain fallible after expansion:
 
 - `ExpandedAttr::parse_args<T>()` reports a non-list attribute or invalid `T`.
 - `ExpandedAttr::parse_condition()` reports a preserved condition that is not a
-  supported `CfgPredicate`.
+  supported `CfgPredicate`. For example, `#[cfg_attr(unix, cfg_attr(, foo))]`
+  expands to a `foo` entry, but its missing inner guard makes parsing fail.
 
 The argument parser must consume the entire list in both direct and nested
 attributes. For example, `parse_args::<syn::LitInt>()` rejects `foo(1, 2)` rather

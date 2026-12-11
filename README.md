@@ -45,11 +45,13 @@ fn main() -> syn::Result<()> {
 `try_find_attribute` expands recursively, filters by one attribute identifier,
 and reports malformed nested entries as `syn::Error`. The returned
 `ExpandedAttr` values expose preserved conditions and parse list arguments for
-both direct and nested attributes.
+both direct and nested attributes. Name-value expressions such as `answer = 1 < 2`
+stay separate from the next attribute.
 
 Use `condition()` to forward preserved guards as Rust tokens, or
 `parse_condition()` and `CfgPredicate::evaluate` with configuration supplied by
-your tool. The best-effort `find_attribute` and `flattened_attributes` helpers
+your tool. An empty inner guard still fails `parse_condition()` after expansion.
+The best-effort `find_attribute` and `flattened_attributes` helpers
 skip malformed nested entries; prefer the fallible helpers when diagnostics
 matter.
 
