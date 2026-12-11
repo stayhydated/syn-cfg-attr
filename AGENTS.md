@@ -57,10 +57,10 @@ Choose the check for the edited surface:
 | Rustdoc examples | `cargo test -p syn-cfg-attr --doc --locked`. |
 | API documentation rendering | `cargo doc -p syn-cfg-attr --no-deps --locked`. `just test-docs` builds workspace documentation and opens it in a browser. |
 | Markdown | `rumdl check README.md AGENTS.md book/src skills/use-syn-cfg-attr`. |
-| Book | `MDBOOK_BUILD__CREATE_MISSING=false cargo xtask build book`. |
+| Book | `cargo xtask build book`. |
 | Consumer skill | Run the skill-creator `scripts/quick_validate.py` helper against `skills/use-syn-cfg-attr/` when available. |
 | Portal destinations or route manifest | `cargo test -p web --lib --locked`. |
-| Site, sitemap, or llms assembly | `MDBOOK_BUILD__CREATE_MISSING=false just web-build`. |
+| Site, sitemap, or llms assembly | `just web-build`. |
 
 Use `just check`, `just test`, or `just clippy` when a change spans the workspace.
 `just quality` checks derive order, TOML, Markdown, spelling, workflows, and shell
