@@ -62,6 +62,8 @@ use syn::{
     punctuated::Punctuated,
 };
 
+#[cfg(doctest)]
+mod guide_examples;
 #[cfg(test)]
 mod property_tests;
 mod splitter;
