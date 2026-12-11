@@ -28,12 +28,16 @@ the other parseable entries:
 ```rust
 # use syn::{Attribute, parse_quote};
 # use syn_cfg_attr::AttributeHelpers;
-# let attrs: Vec<Attribute> = vec![parse_quote!(
-#     #[cfg_attr(feature = "broken", serde + invalid, serde(default))]
-# )];
+let attrs: Vec<Attribute> = vec![parse_quote!(
+    #[cfg_attr(feature = "broken", bad = 1 <, serde(default))]
+)];
 let serde_attrs = attrs.find_attribute("serde");
 assert_eq!(serde_attrs.len(), 1);
 ```
+
+In this example, the incomplete comparison `bad = 1 <` is skipped and
+`serde(default)` keeps its original guard. Use a fallible method to report the
+incomplete comparison instead.
 
 ## Handle later parsing errors
 

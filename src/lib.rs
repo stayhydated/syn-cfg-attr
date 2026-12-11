@@ -277,6 +277,7 @@ pub trait AttributeHelpers {
     /// This recursively processes nested `cfg_attr` and returns both direct attributes
     /// and attributes found inside `cfg_attr`, wrapped in [`ExpandedAttr`].
     /// Best-effort expansion skips nested entries that cannot be parsed as [`Meta`].
+    /// For example, `cfg_attr(unix, bad = 1 <, good)` still yields `good`.
     /// Use [`try_flattened_attributes`](Self::try_flattened_attributes) to report them.
     fn flattened_attributes(&self) -> Vec<ExpandedAttr>;
 
@@ -461,6 +462,38 @@ mod tests {
         assert!(flattened[0].is_ident("foo"));
 
         assert_eq!(compact_tokens(nested_condition(&flattened[0])), "all(a,b)");
+    }
+
+    #[test]
+    fn malformed_comparison_guard_preserves_nested_entries() {
+        let attrs: Vec<Attribute> = vec![parse_quote!(#[cfg_attr(a < b, foo, bar)])];
+        for expanded in [
+            attrs.try_flattened_attributes().unwrap(),
+            attrs.flattened_attributes(),
+        ] {
+            assert_eq!(expanded.len(), 2);
+            assert!(expanded[0].is_ident("foo"));
+            assert!(expanded[1].is_ident("bar"));
+            for attr in expanded {
+                assert_eq!(compact_tokens(nested_condition(&attr)), "a<b");
+                assert!(attr.parse_condition().is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn malformed_comparison_entry_recovers_at_comma() {
+        let attrs: Vec<Attribute> =
+            vec![parse_quote!(#[cfg_attr(unix, cfg_attr(debug, bad = 1 <, good(2)), last)])];
+        assert!(attrs.try_find_attribute("good").is_err());
+        let expanded = attrs.flattened_attributes();
+        assert_eq!(expanded.len(), 2);
+        assert!(expanded[0].is_ident("good"));
+        assert_eq!(
+            compact_tokens(nested_condition(&expanded[0])),
+            "all(unix,debug)"
+        );
+        assert!(expanded[1].is_ident("last"));
     }
 
     #[test]

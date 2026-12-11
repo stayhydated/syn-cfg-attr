@@ -210,9 +210,14 @@ proptest! {
     }
 
     #[test]
-    fn malformed_nested_entry_is_reported_or_skipped(guard in predicates(), index in 0usize..4, recursive in any::<bool>()) {
+    fn malformed_nested_entry_is_reported_or_skipped(
+        guard in predicates(),
+        index in 0usize..4,
+        recursive in any::<bool>(),
+        malformed in prop::sample::select(vec!["broken + tokens", "bad = 1 <", "bad<fn() -> A, B, C>", "bad<+, hidden, C>"]),
+    ) {
         let mut entries = vec!["left(1)", "middle(2)", "right(3)"];
-        entries.insert(index, "broken + tokens");
+        entries.insert(index, malformed);
         let inner = format!("cfg_attr({}, {})", guard.source(), entries.join(","));
         let source = if recursive { format!("#[cfg_attr(true, {inner})]") } else { format!("#[{inner}]") };
         let attrs = parse_attributes(&source);

@@ -17,22 +17,57 @@ pub(super) fn parse_entry(input: ParseStream<'_>) -> Result<Meta> {
     Ok(meta)
 }
 
+/// Look for the matching `>` without validating the contents. Even a malformed
+/// generic list can contain identifiers that must not become sibling entries.
+fn skip_angle_group(input: ParseStream<'_>) -> Result<bool> {
+    input.parse::<Token![<]>()?;
+    let mut depth = 1usize;
+    while !input.is_empty() {
+        if input.peek(Token![->]) {
+            input.parse::<Token![->]>()?;
+        } else if let TokenTree::Punct(punct) = input.parse::<TokenTree>()? {
+            match punct.as_char() {
+                '<' => depth += 1,
+                '>' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Ok(true);
+                    }
+                },
+                _ => {},
+            }
+        }
+    }
+    Ok(false)
+}
+
 /// Take one raw guard or skip one malformed entry, including its separator.
 /// Groups are single tokens. Keep commas inside generic arguments together
 /// when recovering from metadata that syn could not parse.
 pub(super) fn take_chunk(input: ParseStream<'_>) -> Result<TokenStream> {
     let mut tokens = TokenStream::new();
-    let mut depth = 0usize;
+    let mut after_literal = false;
     while !input.is_empty() {
-        let token = input.parse::<TokenTree>()?;
-        if let TokenTree::Punct(punct) = &token {
-            match punct.as_char() {
-                ',' if depth == 0 => break,
-                '<' => depth += 1,
-                '>' => depth = depth.saturating_sub(1),
-                _ => {},
+        if input.peek(Token![,]) {
+            input.parse::<Token![,]>()?;
+            break;
+        }
+        // A literal cannot take type arguments. In `1 < 2, other = 3 > 4`
+        // the intervening tokens would also parse as generic arguments.
+        if !after_literal && input.peek(Token![<]) {
+            // Only hide commas inside a complete generic argument list. An
+            // unmatched '<' must not consume the remaining sibling attributes.
+            let ahead = input.fork();
+            if skip_angle_group(&ahead)? {
+                // Copy the original tokens, including punctuation spacing.
+                while input.cursor() != ahead.cursor() {
+                    tokens.extend([input.parse::<TokenTree>()?]);
+                }
+                continue;
             }
         }
+        let token = input.parse::<TokenTree>()?;
+        after_literal = matches!(token, TokenTree::Literal(_));
         tokens.extend([token]);
     }
     Ok(tokens)
@@ -60,13 +95,15 @@ mod tests {
         #![proptest_config(crate::property_tests::property_config())]
 
         #[test]
-        fn generated_chunks_preserve_groups_and_generic_boundaries(chunks in prop::collection::vec((0u8..4, 0u8..4), 0..17), trailing in any::<bool>()) {
+        fn generated_chunks_preserve_groups_and_generic_boundaries(chunks in prop::collection::vec((0u8..6, 0u8..4), 0..17), trailing in any::<bool>()) {
             let expected = chunks.iter().map(|(kind, id)| {
                 let source = match kind {
                     0 => format!("item{id}"),
                     1 => format!("call([item{id}, x], {{ y, z }})"),
                     2 => format!("Type<Item{id}, Vec<Other>>"),
-                    _ => format!("answer = {id} > 0"),
+                    3 => format!("answer = {id} > 0"),
+                    4 => format!("answer = {id} < 1"),
+                    _ => format!("Type<fn() -> Item{id}, Other>"),
                 };
                 source.parse::<TokenStream>().unwrap()
             }).collect::<Vec<_>>();
@@ -174,6 +211,14 @@ mod tests {
         let p0 = parts[0].replace(" ", "");
         assert_eq!(p0, "Type<A,Vec<B>>");
         assert_eq!(parts[1], "C");
+    }
+
+    #[test]
+    fn comparisons_in_separate_entries_do_not_form_generics() {
+        let parts = split(quote!(answer = 0 < 1, answer = 0 > 0))
+            .map(|tokens| tokens.to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(parts, ["answer = 0 < 1", "answer = 0 > 0"]);
     }
 
     #[test]

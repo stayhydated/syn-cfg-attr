@@ -51,9 +51,9 @@ stay separate from the next attribute.
 Use `condition()` to forward preserved guards as Rust tokens, or
 `parse_condition()` and `CfgPredicate::evaluate` with configuration supplied by
 your tool. An empty inner guard still fails `parse_condition()` after expansion.
-The best-effort `find_attribute` and `flattened_attributes` helpers
-skip malformed nested entries; prefer the fallible helpers when diagnostics
-matter.
+The best-effort `find_attribute` and `flattened_attributes` helpers skip malformed
+entries and can recover later siblings after an incomplete comparison such as
+`bad = 1 <`. Prefer the fallible helpers when diagnostics matter.
 
 The [complete example][example] shows recursive expansion,
 condition evaluation, and error handling.
