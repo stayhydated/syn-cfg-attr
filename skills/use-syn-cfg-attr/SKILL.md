@@ -93,6 +93,10 @@ fn is_enabled(
 }
 ```
 
+Raw wrappers and operators such as `r#cfg_attr` and `r#not` work normally.
+Callbacks receive the original option names. Use `syn::ext::IdentExt::unraw`
+when matching by logical name. Suffixed strings fail `parse_condition()`.
+
 Back `cfg_enabled` with the configuration for the code being inspected. Do not
 infer target, feature, or custom cfg state from the host running a procedural
 macro. Evaluation short-circuits `all` and `any`, so the callback must answer

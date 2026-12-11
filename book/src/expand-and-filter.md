@@ -31,7 +31,8 @@ report malformed nested metadata even when that entry has another name.
 
 ## Understand recursive expansion
 
-Expansion is recursive. For this input:
+Expansion recognizes both `cfg_attr` and `r#cfg_attr` at every level. A qualified
+path such as `other::cfg_attr` stays an ordinary attribute. For this input:
 
 ```text
 #[cfg_attr(

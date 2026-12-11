@@ -45,7 +45,7 @@
 //! - Attributes inside `cfg_attr(condition, ...)` are returned as
 //!   [`ExpandedAttr::Nested`] with their combined `condition`.
 //! - Nested `cfg_attr` entries are expanded recursively, and nested conditions
-//!   are combined with `all(...)`.
+//!   are combined with `all(...)`. Raw `r#cfg_attr` wrappers expand the same way.
 //! - [`CfgPredicate`] parses and evaluates preserved conditions with
 //!   caller-provided `cfg` option state.
 //! - Fallible helpers report nested entries that cannot be parsed as
@@ -57,7 +57,9 @@
 use proc_macro2::TokenStream;
 use quote::quote;
 use syn::{
-    Attribute, Ident, LitBool, LitStr, Meta, Path, Result, Token, parenthesized,
+    Attribute, Ident, LitBool, LitStr, Meta, Path, Result, Token,
+    ext::IdentExt as _,
+    parenthesized,
     parse::{Parse, ParseStream},
     punctuated::Punctuated,
 };
@@ -73,7 +75,9 @@ mod splitter;
 /// Use [`ExpandedAttr::parse_condition`] to parse the condition stored on a
 /// nested attribute, then [`CfgPredicate::evaluate`] to evaluate it with the
 /// caller's target, feature, or custom `cfg` state.
-/// Boolean literals normalize to empty predicate lists: `true` becomes
+/// Operators accept raw identifiers such as `r#all`. Flags and name-value
+/// options retain their original identifiers, and string values must be
+/// unsuffixed. Boolean literals normalize to empty predicate lists: `true` becomes
 /// [`Self::All`] and `false` becomes [`Self::Any`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CfgPredicate {
@@ -150,27 +154,35 @@ impl Parse for CfgPredicate {
         if input.peek(Token![=]) {
             input.parse::<Token![=]>()?;
             let value = input.parse::<LitStr>()?;
+            if !value.suffix().is_empty() {
+                return Err(syn::Error::new(
+                    value.span(),
+                    "cfg string literals cannot have suffixes",
+                ));
+            }
             return Ok(CfgPredicate::NameValue { name: ident, value });
         }
 
-        if ident == "all" && input.peek(syn::token::Paren) {
-            let content;
-            parenthesized!(content in input);
-            let predicates = parse_cfg_predicate_list(&content)?;
-            return Ok(CfgPredicate::All(predicates));
+        if !input.peek(syn::token::Paren) {
+            return Ok(CfgPredicate::Flag(ident));
         }
 
-        if ident == "any" && input.peek(syn::token::Paren) {
-            let content;
-            parenthesized!(content in input);
-            let predicates = parse_cfg_predicate_list(&content)?;
-            return Ok(CfgPredicate::Any(predicates));
+        // Only built-in operators ignore raw spelling. Callers receive the
+        // original identifier for flags and name-value options.
+        let operator = ident.unraw();
+        if operator == "all" {
+            return parse_cfg_predicate_list(input).map(Self::All);
         }
 
-        if ident == "not" && input.peek(syn::token::Paren) {
+        if operator == "any" {
+            return parse_cfg_predicate_list(input).map(Self::Any);
+        }
+
+        if operator == "not" {
             let content;
             parenthesized!(content in input);
-            let mut predicates = parse_cfg_predicate_list(&content)?.into_iter();
+            let mut predicates =
+                Punctuated::<Self, Token![,]>::parse_terminated(&content)?.into_iter();
             let Some(predicate) = predicates.next() else {
                 return Err(content.error("not(...) expects exactly one cfg predicate"));
             };
@@ -185,8 +197,10 @@ impl Parse for CfgPredicate {
 }
 
 fn parse_cfg_predicate_list(input: ParseStream<'_>) -> Result<Vec<CfgPredicate>> {
+    let content;
+    parenthesized!(content in input);
     Ok(
-        Punctuated::<CfgPredicate, Token![,]>::parse_terminated(input)?
+        Punctuated::<CfgPredicate, Token![,]>::parse_terminated(&content)?
             .into_iter()
             .collect(),
     )
@@ -341,6 +355,10 @@ enum InvalidNestedEntry {
     Report,
 }
 
+fn is_cfg_attr(path: &Path) -> bool {
+    path.is_ident("cfg_attr") || path.is_ident("r#cfg_attr")
+}
+
 fn flatten_attr_recursive(
     attr: &Attribute,
     results: &mut Vec<ExpandedAttr>,
@@ -349,7 +367,7 @@ fn flatten_attr_recursive(
 ) -> Result<()> {
     use syn::parse::Parser as _;
 
-    if attr.path().is_ident("cfg_attr") {
+    if is_cfg_attr(attr.path()) {
         let tokens = match &attr.meta {
             Meta::List(list) => &list.tokens,
             _ => {
@@ -368,7 +386,7 @@ fn flatten_attr_recursive(
             let combined_condition = combine_conditions(parent_condition, condition_stream);
             while !input.is_empty() {
                 match splitter::parse_entry(input) {
-                    Ok(nested_meta) if nested_meta.path().is_ident("cfg_attr") => {
+                    Ok(nested_meta) if is_cfg_attr(nested_meta.path()) => {
                         let synthetic_attr = Attribute {
                             pound_token: Default::default(),
                             style: syn::AttrStyle::Outer,
@@ -669,6 +687,60 @@ mod tests {
         for source in ["true()", "false = \"value\""] {
             assert!(syn::parse_str::<CfgPredicate>(source).is_err(), "{source}");
         }
+    }
+
+    #[test]
+    fn raw_cfg_attr_expands_at_each_level() {
+        let attrs: Vec<Attribute> = vec![
+            parse_quote!(#[r#cfg_attr(unix, foo)]),
+            parse_quote!(#[cfg_attr(unix, r#cfg_attr(debug, foo))]),
+            parse_quote!(#[other::r#cfg_attr(false, foo)]),
+        ];
+        for found in [
+            attrs.find_attribute("foo"),
+            attrs.try_find_attribute("foo").unwrap(),
+        ] {
+            assert_eq!(found.len(), 2);
+            assert_eq!(compact_tokens(nested_condition(&found[0])), "unix");
+            assert_eq!(
+                compact_tokens(nested_condition(&found[1])),
+                "all(unix,debug)"
+            );
+        }
+    }
+
+    #[test]
+    fn raw_predicate_operators_keep_raw_option_names() {
+        let raw = quote!(r#all(
+            r#any(true, skipped),
+            r#not(false),
+            r#true,
+            r#feature = "x"
+        ));
+        let parsed = syn::parse2::<CfgPredicate>(raw.clone()).unwrap();
+        let attrs: Vec<Attribute> = vec![parse_quote!(#[cfg_attr(#raw, foo)])];
+        let expanded = attrs.try_flattened_attributes().unwrap();
+        assert_eq!(nested_condition(&expanded[0]).to_string(), raw.to_string());
+        assert_eq!(expanded[0].parse_condition().unwrap(), Some(parsed.clone()));
+        let mut names = Vec::new();
+        assert!(parsed.evaluate(|option| {
+            let name = match option {
+                CfgOption::Flag(name) | CfgOption::NameValue { name, .. } => name,
+            };
+            names.push(name.to_string());
+            true
+        }));
+        assert_eq!(names, ["r#true", "r#feature"]);
+    }
+
+    #[test]
+    fn suffixed_cfg_strings_are_invalid() {
+        let error = syn::parse_str::<CfgPredicate>(r#"feature = "x"suffix"#).unwrap_err();
+        assert!(error.to_string().contains("suffix"));
+        assert!(syn::parse_str::<CfgPredicate>(r#"feature = r"x""#).is_ok());
+        let attrs: Vec<Attribute> = vec![parse_quote!(#[cfg_attr(feature = r"x"suffix, foo)])];
+        let expanded = attrs.try_flattened_attributes().unwrap();
+        assert!(expanded[0].parse_condition().is_err());
     }
 
     #[test]

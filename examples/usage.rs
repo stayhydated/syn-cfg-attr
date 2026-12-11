@@ -1,5 +1,5 @@
 use quote::ToTokens as _;
-use syn::{Attribute, Field, parse_quote};
+use syn::{Attribute, Field, ext::IdentExt as _, parse_quote};
 #[expect(
     clippy::unused_trait_names,
     reason = "the example names the extension trait so users can see the required import"
@@ -25,7 +25,7 @@ fn main() -> syn::Result<()> {
         #[koruma(skip)]
         #[cfg_attr(true, koruma(always))]
         #[cfg_attr(false, koruma(disabled))]
-        #[cfg_attr(feature = "validation", koruma(required), other_attr)]
+        #[r#cfg_attr(r#feature = "validation", koruma(required), other_attr)]
         #[cfg_attr(
             all(unix, any(feature = "validation", feature = "serde"), not(target_os = "windows")),
             cfg_attr(target_os = "linux", koruma(validate))
@@ -115,8 +115,9 @@ fn print_expanded_attr(expanded: &ExpandedAttr) -> syn::Result<()> {
 
 fn example_cfg_enabled(option: CfgOption<'_>) -> bool {
     match option {
-        CfgOption::Flag(name) => name == "unix",
+        CfgOption::Flag(name) => name.unraw() == "unix",
         CfgOption::NameValue { name, value } => {
+            let name = name.unraw();
             (name == "feature" && value.value() == "validation")
                 || (name == "target_os" && value.value() == "linux")
         },
