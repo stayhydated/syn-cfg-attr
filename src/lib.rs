@@ -2,7 +2,7 @@
 //!
 //! `syn-cfg-attr` is for procedural macros and code-generation tools that need
 //! to parse attributes the same way whether they were written directly or inside
-//! `cfg_attr`. It flattens a `Vec<syn::Attribute>` into [`ExpandedAttr`] values
+//! `cfg_attr`. It flattens attribute vectors or slices into [`ExpandedAttr`] values
 //! while preserving the `cfg` predicate that guarded each nested attribute.
 //!
 //! # Example
@@ -284,7 +284,10 @@ fn parse_meta_args<T: Parse>(meta: &Meta) -> Result<T> {
     meta.require_list()?.parse_args()
 }
 
-/// Extension trait for working with `Vec<Attribute>` that handles `cfg_attr` expansion.
+/// Expands `cfg_attr` on `[Attribute]` and `Vec<Attribute>`.
+///
+/// Accept `&[Attribute]` to process a borrowed list or a subslice without
+/// copying it into a vector first.
 pub trait AttributeHelpers {
     /// Flattens all attributes, expanding any `cfg_attr(...)` into their inner attributes.
     ///
@@ -306,17 +309,38 @@ pub trait AttributeHelpers {
     ///
     /// This is a convenience method that calls [`flattened_attributes`](Self::flattened_attributes)
     /// and filters by the given `ident`.
-    fn find_attribute(&self, ident: &str) -> Vec<ExpandedAttr>;
+    fn find_attribute(&self, ident: &str) -> Vec<ExpandedAttr> {
+        self.flattened_attributes()
+            .into_iter()
+            .filter(|attr| attr.is_ident(ident))
+            .collect()
+    }
 
     /// Finds all matching attributes and reports nested entries that cannot be parsed.
     ///
     /// # Errors
     ///
     /// Returns an error when a `cfg_attr` nested entry cannot be parsed as [`Meta`].
-    fn try_find_attribute(&self, ident: &str) -> Result<Vec<ExpandedAttr>>;
+    fn try_find_attribute(&self, ident: &str) -> Result<Vec<ExpandedAttr>> {
+        Ok(self
+            .try_flattened_attributes()?
+            .into_iter()
+            .filter(|attr| attr.is_ident(ident))
+            .collect())
+    }
 }
 
 impl AttributeHelpers for Vec<Attribute> {
+    fn flattened_attributes(&self) -> Vec<ExpandedAttr> {
+        self.as_slice().flattened_attributes()
+    }
+
+    fn try_flattened_attributes(&self) -> Result<Vec<ExpandedAttr>> {
+        self.as_slice().try_flattened_attributes()
+    }
+}
+
+impl AttributeHelpers for [Attribute] {
     fn flattened_attributes(&self) -> Vec<ExpandedAttr> {
         let mut results = Vec::new();
         for attr in self {
@@ -331,21 +355,6 @@ impl AttributeHelpers for Vec<Attribute> {
             flatten_attr_recursive(attr, &mut results, None, InvalidNestedEntry::Report)?;
         }
         Ok(results)
-    }
-
-    fn find_attribute(&self, ident: &str) -> Vec<ExpandedAttr> {
-        self.flattened_attributes()
-            .into_iter()
-            .filter(|attr| attr.is_ident(ident))
-            .collect()
-    }
-
-    fn try_find_attribute(&self, ident: &str) -> Result<Vec<ExpandedAttr>> {
-        Ok(self
-            .try_flattened_attributes()?
-            .into_iter()
-            .filter(|attr| attr.is_ident(ident))
-            .collect())
     }
 }
 
@@ -446,6 +455,29 @@ mod tests {
 
     fn nested_condition(attr: &ExpandedAttr) -> &TokenStream {
         attr.condition().expect("nested attribute has a condition")
+    }
+
+    #[test]
+    fn helpers_accept_borrowed_slices_and_keep_vec_trait_bounds() {
+        let attrs: Vec<Attribute> = vec![
+            parse_quote!(#[cfg_attr(unix, invalid + tokens, foo)]),
+            parse_quote!(#[foo]),
+            parse_quote!(#[cfg_attr(debug, foo, bar)]),
+        ];
+
+        // Calling through the trait requires an implementation on Vec itself.
+        assert!(AttributeHelpers::try_flattened_attributes(&attrs).is_err());
+        let all = attrs.as_slice();
+        assert!(all.try_find_attribute("bar").is_err());
+        assert_eq!(all.flattened_attributes().len(), 4);
+        assert_eq!(all.find_attribute("foo").len(), 3);
+
+        let valid = &attrs[1..];
+        assert_eq!(valid.try_flattened_attributes().unwrap().len(), 3);
+        let found = valid.try_find_attribute("foo").unwrap();
+        assert_eq!(found.len(), 2);
+        assert!(found[0].condition().is_none());
+        assert_eq!(compact_tokens(nested_condition(&found[1])), "debug");
     }
 
     #[test]

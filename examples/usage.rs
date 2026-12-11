@@ -32,7 +32,7 @@ fn main() -> syn::Result<()> {
         )]
         field: String
     };
-    let attrs = field.attrs;
+    let attrs = field.attrs.as_slice();
 
     println!("Fallible recursive expansion");
     let flattened = attrs.try_flattened_attributes()?;

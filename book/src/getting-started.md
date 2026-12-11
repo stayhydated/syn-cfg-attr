@@ -20,7 +20,7 @@ cargo add syn-cfg-attr
 
 ## Expand and parse attributes
 
-Import `AttributeHelpers`, which is implemented for `Vec<syn::Attribute>`:
+Import `AttributeHelpers` to call the methods on a vector or a borrowed slice:
 
 ```rust
 use syn::{Attribute, Meta, parse_quote};

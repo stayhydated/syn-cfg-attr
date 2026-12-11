@@ -6,9 +6,9 @@
 [![crates.io: syn-cfg-attr][crate-badge]][crate]
 
 `syn-cfg-attr` recursively expands `cfg_attr` entries from
-`Vec<syn::Attribute>`. Procedural macros and code generators can inspect direct
-and conditional attributes through one API without losing their guard
-conditions.
+`Vec<syn::Attribute>` or a borrowed `&[syn::Attribute]`. Procedural macros and
+code generators can inspect direct and conditional attributes through one API
+without losing their guard conditions.
 
 Requires Rust 1.100.0 or newer. Attribute values must come from `syn` 3, matching
 the crate's parser dependency. See the [API reference][api] for expansion and

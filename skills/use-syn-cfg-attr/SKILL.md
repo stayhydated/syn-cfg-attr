@@ -9,7 +9,7 @@ description: >
 
 # Use syn-cfg-attr
 
-Locate the consumer's `Vec<syn::Attribute>` and import
+Locate the consumer's attribute vector or slice and import
 `syn_cfg_attr::AttributeHelpers`. `syn-cfg-attr` uses `syn` 3 and requires
 Rust 1.100.0. Check the consumer's versions before changing an integration; its
 attribute types must come from the same major `syn` version.
@@ -28,7 +28,7 @@ only when partial discovery is an explicit product decision.
 
 The filtered methods use single-identifier matching. Use an expansion method
 and filter `ExpandedAttr::path()` yourself for qualified or consumer-defined
-path rules. Fallible filtering expands the entire vector first, so malformed
+path rules. Fallible filtering expands the entire input first, so malformed
 nested metadata can fail the call even when it has another attribute name.
 
 ## Expand and parse attributes
@@ -40,7 +40,7 @@ use proc_macro2::TokenStream;
 use syn::{Attribute, Meta};
 use syn_cfg_attr::AttributeHelpers;
 
-fn parse_serde(attrs: &Vec<Attribute>) -> syn::Result<Vec<(Meta, Option<TokenStream>)>> {
+fn parse_serde(attrs: &[Attribute]) -> syn::Result<Vec<(Meta, Option<TokenStream>)>> {
     attrs
         .try_find_attribute("serde")?
         .into_iter()

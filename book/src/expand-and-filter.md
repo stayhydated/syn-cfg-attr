@@ -17,10 +17,13 @@ can become a compiler diagnostic:
 use syn::Attribute;
 use syn_cfg_attr::{AttributeHelpers, ExpandedAttr};
 
-fn serde_attributes(attrs: Vec<Attribute>) -> syn::Result<Vec<ExpandedAttr>> {
+fn serde_attributes(attrs: &[Attribute]) -> syn::Result<Vec<ExpandedAttr>> {
     attrs.try_find_attribute("serde")
 }
 ```
+
+A slice lets callers pass a full vector by reference or select part of the
+input with `&attrs[start..]`. Expansion only visits the selected attributes.
 
 The two `find_attribute` methods use `ExpandedAttr::is_ident`, so they match a
 single-segment path such as `serde`. Expand first and filter with
