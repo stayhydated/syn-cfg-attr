@@ -16,3 +16,6 @@ mod evaluate_conditions {}
 
 #[doc = include_str!("../book/src/error-handling.md")]
 mod error_handling {}
+
+#[doc = include_str!("../skills/use-syn-cfg-attr/SKILL.md")]
+mod consumer_skill {}

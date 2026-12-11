@@ -71,7 +71,7 @@ or unavailable checks.
 Use actionlint 1.7.12 locally, matching CI's
 `rhysd/actionlint:1.7.12` container tag.
 
-The crate's doctests also run the Rust snippets in the README and book through
+The crate's doctests also run the Rust snippets in the README, book, and consumer skill through
 `src/guide_examples.rs`. When adding a book chapter, register it there alongside
 the entry in `book/src/SUMMARY.md`. Use `cargo test -p syn-cfg-attr --doc --locked`
 to check all examples or append `guide_examples` to run only those snippets.
