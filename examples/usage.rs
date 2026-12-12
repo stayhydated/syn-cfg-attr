@@ -1,5 +1,5 @@
 use quote::ToTokens as _;
-use syn::{Attribute, Field, parse_quote};
+use syn::{Attribute, Field, ext::IdentExt as _, parse_quote};
 #[expect(
     clippy::unused_trait_names,
     reason = "the example names the extension trait so users can see the required import"
@@ -25,14 +25,14 @@ fn main() -> syn::Result<()> {
         #[koruma(skip)]
         #[cfg_attr(true, koruma(always))]
         #[cfg_attr(false, koruma(disabled))]
-        #[cfg_attr(feature = "validation", koruma(required), other_attr)]
+        #[r#cfg_attr(r#feature = "validation", koruma(required), other_attr)]
         #[cfg_attr(
             all(unix, any(feature = "validation", feature = "serde"), not(target_os = "windows")),
             cfg_attr(target_os = "linux", koruma(validate))
         )]
         field: String
     };
-    let attrs = field.attrs;
+    let attrs = field.attrs.as_slice();
 
     println!("Fallible recursive expansion");
     let flattened = attrs.try_flattened_attributes()?;
@@ -48,7 +48,7 @@ fn main() -> syn::Result<()> {
 
     println!("\nBest-effort helpers with malformed nested input");
     let malformed_attrs: Vec<Attribute> = vec![parse_quote!(
-        #[cfg_attr(feature = "broken", koruma + invalid, koruma(fallback))]
+        #[cfg_attr(feature = "broken", bad = |x, y, z| x +, koruma(fallback))]
     )];
 
     if let Err(error) = malformed_attrs.try_flattened_attributes() {
@@ -68,6 +68,15 @@ fn main() -> syn::Result<()> {
     for expanded in malformed_attrs.find_attribute("koruma") {
         let koruma = expanded.parse_args::<KorumaAttr>()?;
         println!("  find_attribute kept koruma({})", koruma.name);
+    }
+
+    let missing_guard: Vec<Attribute> = vec![parse_quote!(
+        #[cfg_attr(unix, cfg_attr(, koruma(skip)))]
+    )];
+    for expanded in missing_guard.try_find_attribute("koruma")? {
+        if let Err(error) = expanded.parse_condition() {
+            println!("  parse_condition reported: {error}");
+        }
     }
 
     Ok(())
@@ -106,8 +115,9 @@ fn print_expanded_attr(expanded: &ExpandedAttr) -> syn::Result<()> {
 
 fn example_cfg_enabled(option: CfgOption<'_>) -> bool {
     match option {
-        CfgOption::Flag(name) => name == "unix",
+        CfgOption::Flag(name) => name.unraw() == "unix",
         CfgOption::NameValue { name, value } => {
+            let name = name.unraw();
             (name == "feature" && value.value() == "validation")
                 || (name == "target_os" && value.value() == "linux")
         },

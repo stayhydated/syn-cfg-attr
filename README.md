@@ -6,9 +6,9 @@
 [![crates.io: syn-cfg-attr][crate-badge]][crate]
 
 `syn-cfg-attr` recursively expands `cfg_attr` entries from
-`Vec<syn::Attribute>`. Procedural macros and code generators can inspect direct
-and conditional attributes through one API without losing their guard
-conditions.
+`Vec<syn::Attribute>` or a borrowed `&[syn::Attribute]`. Procedural macros and
+code generators can inspect direct and conditional attributes through one API
+without losing their guard conditions.
 
 Requires Rust 1.100.0 or newer. Attribute values must come from `syn` 3, matching
 the crate's parser dependency. See the [API reference][api] for expansion and
@@ -45,13 +45,17 @@ fn main() -> syn::Result<()> {
 `try_find_attribute` expands recursively, filters by one attribute identifier,
 and reports malformed nested entries as `syn::Error`. The returned
 `ExpandedAttr` values expose preserved conditions and parse list arguments for
-both direct and nested attributes.
+both direct and nested attributes. Name-value expressions such as `answer = 1 < 2`
+stay separate from the next attribute. A signed literal such as `n = -1` has
+the same metadata with or without a trailing comma. Raw identifiers such as
+`r#cfg_attr` and `r#all` work like their ordinary spellings.
 
 Use `condition()` to forward preserved guards as Rust tokens, or
 `parse_condition()` and `CfgPredicate::evaluate` with configuration supplied by
-your tool. The best-effort `find_attribute` and `flattened_attributes` helpers
-skip malformed nested entries; prefer the fallible helpers when diagnostics
-matter.
+your tool. An empty inner guard still fails `parse_condition()` after expansion.
+The best-effort `find_attribute` and `flattened_attributes` helpers skip malformed
+entries and can recover later siblings after an incomplete comparison such as
+`bad = 1 <`. Prefer the fallible helpers when diagnostics matter.
 
 The [complete example][example] shows recursive expansion,
 condition evaluation, and error handling.

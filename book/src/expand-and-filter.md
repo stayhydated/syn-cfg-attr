@@ -17,10 +17,13 @@ can become a compiler diagnostic:
 use syn::Attribute;
 use syn_cfg_attr::{AttributeHelpers, ExpandedAttr};
 
-fn serde_attributes(attrs: Vec<Attribute>) -> syn::Result<Vec<ExpandedAttr>> {
+fn serde_attributes(attrs: &[Attribute]) -> syn::Result<Vec<ExpandedAttr>> {
     attrs.try_find_attribute("serde")
 }
 ```
+
+A slice lets callers pass a full vector by reference or select part of the
+input with `&attrs[start..]`. Expansion only visits the selected attributes.
 
 The two `find_attribute` methods use `ExpandedAttr::is_ident`, so they match a
 single-segment path such as `serde`. Expand first and filter with
@@ -31,7 +34,8 @@ report malformed nested metadata even when that entry has another name.
 
 ## Understand recursive expansion
 
-Expansion is recursive. For this input:
+Expansion recognizes both `cfg_attr` and `r#cfg_attr` at every level. A qualified
+path such as `other::cfg_attr` stays an ordinary attribute. For this input:
 
 ```text
 #[cfg_attr(

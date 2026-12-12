@@ -16,10 +16,8 @@ concurrency:
 
 jobs:
   deploy:
-    uses: stayhydated/shared/.github/workflows/deploy-pages-compat.yml@714a26e25ae1d5a30b3972949ae3514a362e7165
+    uses: stayhydated/shared/.github/workflows/deploy-pages-compat.yml@dff72ff515a396952ecca2375547f759a0e97b2c
     with:
-      build-command: |
-        cargo xtask build book
-        cargo xtask build llms-txt
-        cargo xtask build web
+      dioxus-cli-version: "0.7.12"
+      build-command: bash scripts/ci/site.sh
       artifact-path: web/dist

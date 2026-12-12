@@ -9,8 +9,8 @@ description: >
 
 # Use syn-cfg-attr
 
-Locate the consumer's `Vec<syn::Attribute>` and import
-`syn_cfg_attr::AttributeHelpers`. `syn-cfg-attr` 0.3 uses `syn` 3 and requires
+Locate the consumer's attribute vector or slice and import
+`syn_cfg_attr::AttributeHelpers`. `syn-cfg-attr` uses `syn` 3 and requires
 Rust 1.100.0. Check the consumer's versions before changing an integration; its
 attribute types must come from the same major `syn` version.
 
@@ -28,7 +28,7 @@ only when partial discovery is an explicit product decision.
 
 The filtered methods use single-identifier matching. Use an expansion method
 and filter `ExpandedAttr::path()` yourself for qualified or consumer-defined
-path rules. Fallible filtering expands the entire vector first, so malformed
+path rules. Fallible filtering expands the entire input first, so malformed
 nested metadata can fail the call even when it has another attribute name.
 
 ## Expand and parse attributes
@@ -40,7 +40,7 @@ use proc_macro2::TokenStream;
 use syn::{Attribute, Meta};
 use syn_cfg_attr::AttributeHelpers;
 
-fn parse_serde(attrs: &Vec<Attribute>) -> syn::Result<Vec<(Meta, Option<TokenStream>)>> {
+fn parse_serde(attrs: &[Attribute]) -> syn::Result<Vec<(Meta, Option<TokenStream>)>> {
     attrs
         .try_find_attribute("serde")?
         .into_iter()
@@ -93,6 +93,10 @@ fn is_enabled(
 }
 ```
 
+Raw wrappers and operators such as `r#cfg_attr` and `r#not` work normally.
+Callbacks receive the original option names. Use `syn::ext::IdentExt::unraw`
+when matching by logical name. Suffixed strings fail `parse_condition()`.
+
 Back `cfg_enabled` with the configuration for the code being inspected. Do not
 infer target, feature, or custom cfg state from the host running a procedural
 macro. Evaluation short-circuits `all` and `any`, so the callback must answer
@@ -102,8 +106,11 @@ configuration queries without relying on every option being visited.
 
 Fallible expansion reports a non-list `cfg_attr` or a nested entry that cannot
 parse as `syn::Meta`. It preserves condition tokens for later parsing and treats
-an empty `cfg_attr()` list as producing no entries. Apply any additional
-consumer syntax requirements separately.
+an empty `cfg_attr()` list as producing no entries. A missing inner guard in
+`cfg_attr(unix, cfg_attr(, foo))` still fails `parse_condition()`. Apply any
+additional consumer syntax requirements separately. Best-effort recovery can
+retain later siblings after an incomplete comparison or closure body. A
+successful match does not establish that the entire input is valid.
 
 Propagate `syn::Error` from expansion, `parse_args`, and `parse_condition`
 through the consumer's existing diagnostic path.

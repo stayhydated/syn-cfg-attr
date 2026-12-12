@@ -2,7 +2,7 @@
 //!
 //! `syn-cfg-attr` is for procedural macros and code-generation tools that need
 //! to parse attributes the same way whether they were written directly or inside
-//! `cfg_attr`. It flattens a `Vec<syn::Attribute>` into [`ExpandedAttr`] values
+//! `cfg_attr`. It flattens attribute vectors or slices into [`ExpandedAttr`] values
 //! while preserving the `cfg` predicate that guarded each nested attribute.
 //!
 //! # Example
@@ -45,33 +45,40 @@
 //! - Attributes inside `cfg_attr(condition, ...)` are returned as
 //!   [`ExpandedAttr::Nested`] with their combined `condition`.
 //! - Nested `cfg_attr` entries are expanded recursively, and nested conditions
-//!   are combined with `all(...)`.
+//!   are combined with `all(...)`. Raw `r#cfg_attr` wrappers expand the same way.
 //! - [`CfgPredicate`] parses and evaluates preserved conditions with
 //!   caller-provided `cfg` option state.
 //! - Fallible helpers report nested entries that cannot be parsed as
-//!   [`syn::Meta`].
+//!   [`syn::Meta`]. Name-value entries use the same expression grammar as
+//!   direct attributes, including comparisons and closures. Signed literals
+//!   retain the same [`syn::Meta`] representation before a comma.
 //! - [`ExpandedAttr::parse_args`] mirrors `syn` list-style attribute parsing for
 //!   both direct and nested attributes.
 
 use proc_macro2::TokenStream;
 use quote::quote;
 use syn::{
-    Attribute, Ident, LitBool, LitStr, Meta, Path, Result, Token, parenthesized,
+    Attribute, Ident, LitBool, LitStr, Meta, Path, Result, Token,
+    ext::IdentExt as _,
+    parenthesized,
     parse::{Parse, ParseStream},
     punctuated::Punctuated,
 };
 
+#[cfg(doctest)]
+mod guide_examples;
 #[cfg(test)]
 mod property_tests;
 mod splitter;
-use splitter::CommaSplitter;
 
 /// A parsed `cfg` predicate.
 ///
 /// Use [`ExpandedAttr::parse_condition`] to parse the condition stored on a
 /// nested attribute, then [`CfgPredicate::evaluate`] to evaluate it with the
 /// caller's target, feature, or custom `cfg` state.
-/// Boolean literals normalize to empty predicate lists: `true` becomes
+/// Operators accept raw identifiers such as `r#all`. Flags and name-value
+/// options retain their original identifiers, and string values must be
+/// unsuffixed. Boolean literals normalize to empty predicate lists: `true` becomes
 /// [`Self::All`] and `false` becomes [`Self::Any`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CfgPredicate {
@@ -148,27 +155,35 @@ impl Parse for CfgPredicate {
         if input.peek(Token![=]) {
             input.parse::<Token![=]>()?;
             let value = input.parse::<LitStr>()?;
+            if !value.suffix().is_empty() {
+                return Err(syn::Error::new(
+                    value.span(),
+                    "cfg string literals cannot have suffixes",
+                ));
+            }
             return Ok(CfgPredicate::NameValue { name: ident, value });
         }
 
-        if ident == "all" && input.peek(syn::token::Paren) {
-            let content;
-            parenthesized!(content in input);
-            let predicates = parse_cfg_predicate_list(&content)?;
-            return Ok(CfgPredicate::All(predicates));
+        if !input.peek(syn::token::Paren) {
+            return Ok(CfgPredicate::Flag(ident));
         }
 
-        if ident == "any" && input.peek(syn::token::Paren) {
-            let content;
-            parenthesized!(content in input);
-            let predicates = parse_cfg_predicate_list(&content)?;
-            return Ok(CfgPredicate::Any(predicates));
+        // Only built-in operators ignore raw spelling. Callers receive the
+        // original identifier for flags and name-value options.
+        let operator = ident.unraw();
+        if operator == "all" {
+            return parse_cfg_predicate_list(input).map(Self::All);
         }
 
-        if ident == "not" && input.peek(syn::token::Paren) {
+        if operator == "any" {
+            return parse_cfg_predicate_list(input).map(Self::Any);
+        }
+
+        if operator == "not" {
             let content;
             parenthesized!(content in input);
-            let mut predicates = parse_cfg_predicate_list(&content)?.into_iter();
+            let mut predicates =
+                Punctuated::<Self, Token![,]>::parse_terminated(&content)?.into_iter();
             let Some(predicate) = predicates.next() else {
                 return Err(content.error("not(...) expects exactly one cfg predicate"));
             };
@@ -183,8 +198,10 @@ impl Parse for CfgPredicate {
 }
 
 fn parse_cfg_predicate_list(input: ParseStream<'_>) -> Result<Vec<CfgPredicate>> {
+    let content;
+    parenthesized!(content in input);
     Ok(
-        Punctuated::<CfgPredicate, Token![,]>::parse_terminated(input)?
+        Punctuated::<CfgPredicate, Token![,]>::parse_terminated(&content)?
             .into_iter()
             .collect(),
     )
@@ -242,7 +259,8 @@ impl ExpandedAttr {
     /// # Errors
     ///
     /// Returns an error when a nested attribute's preserved condition is not a
-    /// valid `cfg` predicate.
+    /// valid `cfg` predicate. An empty inner guard remains invalid even when
+    /// combined with a valid parent.
     pub fn parse_condition(&self) -> Result<Option<CfgPredicate>> {
         self.condition()
             .map(|condition| syn::parse2(condition.clone()))
@@ -267,13 +285,17 @@ fn parse_meta_args<T: Parse>(meta: &Meta) -> Result<T> {
     meta.require_list()?.parse_args()
 }
 
-/// Extension trait for working with `Vec<Attribute>` that handles `cfg_attr` expansion.
+/// Expands `cfg_attr` on `[Attribute]` and `Vec<Attribute>`.
+///
+/// Accept `&[Attribute]` to process a borrowed list or a subslice without
+/// copying it into a vector first.
 pub trait AttributeHelpers {
     /// Flattens all attributes, expanding any `cfg_attr(...)` into their inner attributes.
     ///
     /// This recursively processes nested `cfg_attr` and returns both direct attributes
     /// and attributes found inside `cfg_attr`, wrapped in [`ExpandedAttr`].
     /// Best-effort expansion skips nested entries that cannot be parsed as [`Meta`].
+    /// For example, `cfg_attr(unix, bad = |x, y, z| x +, good)` yields only `good`.
     /// Use [`try_flattened_attributes`](Self::try_flattened_attributes) to report them.
     fn flattened_attributes(&self) -> Vec<ExpandedAttr>;
 
@@ -288,17 +310,38 @@ pub trait AttributeHelpers {
     ///
     /// This is a convenience method that calls [`flattened_attributes`](Self::flattened_attributes)
     /// and filters by the given `ident`.
-    fn find_attribute(&self, ident: &str) -> Vec<ExpandedAttr>;
+    fn find_attribute(&self, ident: &str) -> Vec<ExpandedAttr> {
+        self.flattened_attributes()
+            .into_iter()
+            .filter(|attr| attr.is_ident(ident))
+            .collect()
+    }
 
     /// Finds all matching attributes and reports nested entries that cannot be parsed.
     ///
     /// # Errors
     ///
     /// Returns an error when a `cfg_attr` nested entry cannot be parsed as [`Meta`].
-    fn try_find_attribute(&self, ident: &str) -> Result<Vec<ExpandedAttr>>;
+    fn try_find_attribute(&self, ident: &str) -> Result<Vec<ExpandedAttr>> {
+        Ok(self
+            .try_flattened_attributes()?
+            .into_iter()
+            .filter(|attr| attr.is_ident(ident))
+            .collect())
+    }
 }
 
 impl AttributeHelpers for Vec<Attribute> {
+    fn flattened_attributes(&self) -> Vec<ExpandedAttr> {
+        self.as_slice().flattened_attributes()
+    }
+
+    fn try_flattened_attributes(&self) -> Result<Vec<ExpandedAttr>> {
+        self.as_slice().try_flattened_attributes()
+    }
+}
+
+impl AttributeHelpers for [Attribute] {
     fn flattened_attributes(&self) -> Vec<ExpandedAttr> {
         let mut results = Vec::new();
         for attr in self {
@@ -314,21 +357,6 @@ impl AttributeHelpers for Vec<Attribute> {
         }
         Ok(results)
     }
-
-    fn find_attribute(&self, ident: &str) -> Vec<ExpandedAttr> {
-        self.flattened_attributes()
-            .into_iter()
-            .filter(|attr| attr.is_ident(ident))
-            .collect()
-    }
-
-    fn try_find_attribute(&self, ident: &str) -> Result<Vec<ExpandedAttr>> {
-        Ok(self
-            .try_flattened_attributes()?
-            .into_iter()
-            .filter(|attr| attr.is_ident(ident))
-            .collect())
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -337,13 +365,19 @@ enum InvalidNestedEntry {
     Report,
 }
 
+fn is_cfg_attr(path: &Path) -> bool {
+    path.is_ident("cfg_attr") || path.is_ident("r#cfg_attr")
+}
+
 fn flatten_attr_recursive(
     attr: &Attribute,
     results: &mut Vec<ExpandedAttr>,
     parent_condition: Option<&TokenStream>,
     invalid_nested_entry: InvalidNestedEntry,
 ) -> Result<()> {
-    if attr.path().is_ident("cfg_attr") {
+    use syn::parse::Parser as _;
+
+    if is_cfg_attr(attr.path()) {
         let tokens = match &attr.meta {
             Meta::List(list) => &list.tokens,
             _ => {
@@ -357,13 +391,12 @@ fn flatten_attr_recursive(
             },
         };
 
-        let mut splitter = CommaSplitter::new(tokens.clone());
-
-        if let Some(condition_stream) = splitter.next() {
+        let expand = |input: ParseStream<'_>| {
+            let condition_stream = splitter::take_chunk(input)?;
             let combined_condition = combine_conditions(parent_condition, condition_stream);
-            for inner_tokens in splitter {
-                match syn::parse2::<Meta>(inner_tokens) {
-                    Ok(nested_meta) if nested_meta.path().is_ident("cfg_attr") => {
+            while !input.is_empty() {
+                match splitter::parse_entry(input) {
+                    Ok(nested_meta) if is_cfg_attr(nested_meta.path()) => {
                         let synthetic_attr = Attribute {
                             pound_token: Default::default(),
                             style: syn::AttrStyle::Outer,
@@ -384,14 +417,17 @@ fn flatten_attr_recursive(
                             original: Box::new(attr.clone()),
                         });
                     },
-                    Err(error) => {
-                        if let InvalidNestedEntry::Report = invalid_nested_entry {
-                            return Err(error);
-                        }
+                    Err(error) => match invalid_nested_entry {
+                        InvalidNestedEntry::Report => return Err(error),
+                        InvalidNestedEntry::Skip => {
+                            splitter::take_chunk(input)?;
+                        },
                     },
                 }
             }
-        }
+            Ok(())
+        };
+        expand.parse2(tokens.clone())?;
     } else {
         results.push(ExpandedAttr::Direct(attr.clone()));
     }
@@ -401,6 +437,8 @@ fn flatten_attr_recursive(
 
 fn combine_conditions(parent: Option<&TokenStream>, current: TokenStream) -> TokenStream {
     match parent {
+        // A single trailing comma would silently turn a missing guard into all(parent).
+        Some(parent) if current.is_empty() => quote! { all(#parent, ,) },
         Some(parent) => quote! { all(#parent, #current) },
         None => current,
     }
@@ -418,6 +456,29 @@ mod tests {
 
     fn nested_condition(attr: &ExpandedAttr) -> &TokenStream {
         attr.condition().expect("nested attribute has a condition")
+    }
+
+    #[test]
+    fn helpers_accept_borrowed_slices_and_keep_vec_trait_bounds() {
+        let attrs: Vec<Attribute> = vec![
+            parse_quote!(#[cfg_attr(unix, invalid + tokens, foo)]),
+            parse_quote!(#[foo]),
+            parse_quote!(#[cfg_attr(debug, foo, bar)]),
+        ];
+
+        // Calling through the trait requires an implementation on Vec itself.
+        assert!(AttributeHelpers::try_flattened_attributes(&attrs).is_err());
+        let all = attrs.as_slice();
+        assert!(all.try_find_attribute("bar").is_err());
+        assert_eq!(all.flattened_attributes().len(), 4);
+        assert_eq!(all.find_attribute("foo").len(), 3);
+
+        let valid = &attrs[1..];
+        assert_eq!(valid.try_flattened_attributes().unwrap().len(), 3);
+        let found = valid.try_find_attribute("foo").unwrap();
+        assert_eq!(found.len(), 2);
+        assert!(found[0].condition().is_none());
+        assert_eq!(compact_tokens(nested_condition(&found[1])), "debug");
     }
 
     #[test]
@@ -452,6 +513,163 @@ mod tests {
         assert!(flattened[0].is_ident("foo"));
 
         assert_eq!(compact_tokens(nested_condition(&flattened[0])), "all(a,b)");
+    }
+
+    #[test]
+    fn malformed_comparison_guard_preserves_nested_entries() {
+        let attrs: Vec<Attribute> = vec![parse_quote!(#[cfg_attr(a < b, foo, bar)])];
+        for expanded in [
+            attrs.try_flattened_attributes().unwrap(),
+            attrs.flattened_attributes(),
+        ] {
+            assert_eq!(expanded.len(), 2);
+            assert!(expanded[0].is_ident("foo"));
+            assert!(expanded[1].is_ident("bar"));
+            for attr in expanded {
+                assert_eq!(compact_tokens(nested_condition(&attr)), "a<b");
+                assert!(attr.parse_condition().is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn malformed_comparison_entry_recovers_at_comma() {
+        let attrs: Vec<Attribute> =
+            vec![parse_quote!(#[cfg_attr(unix, cfg_attr(debug, bad = 1 <, good(2)), last)])];
+        assert!(attrs.try_find_attribute("good").is_err());
+        let expanded = attrs.flattened_attributes();
+        assert_eq!(expanded.len(), 2);
+        assert!(expanded[0].is_ident("good"));
+        assert_eq!(
+            compact_tokens(nested_condition(&expanded[0])),
+            "all(unix,debug)"
+        );
+        assert!(expanded[1].is_ident("last"));
+    }
+
+    #[test]
+    fn recovery_keeps_comparison_siblings_after_an_invalid_guard() {
+        let attrs: Vec<Attribute> = vec![parse_quote!(
+            #[cfg_attr(x < y, good, number = 3 > 1, last)]
+        )];
+        for expanded in [
+            attrs.try_flattened_attributes().unwrap(),
+            attrs.flattened_attributes(),
+        ] {
+            assert_eq!(expanded.len(), 3);
+            assert!(expanded[0].is_ident("good"));
+            assert!(expanded[2].is_ident("last"));
+            let ExpandedAttr::Nested { attr, .. } = &expanded[1] else {
+                panic!("expected a nested comparison");
+            };
+            assert_eq!(attr, &parse_quote!(number = 3 > 1));
+            for attr in expanded {
+                assert_eq!(compact_tokens(nested_condition(&attr)), "x<y");
+                assert!(attr.parse_condition().is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn recovery_keeps_comparison_siblings_after_a_missing_operand() {
+        let attrs: Vec<Attribute> = vec![parse_quote!(
+            #[cfg_attr(unix, bad = x <, good, number = 3 > 1, last)]
+        )];
+        assert!(attrs.try_flattened_attributes().is_err());
+        assert!(attrs.try_find_attribute("good").is_err());
+        let expanded = attrs.flattened_attributes();
+        assert_eq!(expanded.len(), 3);
+        assert!(expanded[0].is_ident("good"));
+        assert!(expanded[1].is_ident("number"));
+        assert!(expanded[2].is_ident("last"));
+        assert!(
+            expanded
+                .iter()
+                .all(|entry| compact_tokens(nested_condition(entry)) == "unix")
+        );
+    }
+
+    #[test]
+    fn recovery_skips_closure_parameters_when_the_body_is_invalid() {
+        let attrs: Vec<Attribute> = vec![parse_quote!(
+            #[cfg_attr(unix, bad = |x, y, z| x +, good, last)]
+        )];
+        assert!(attrs.try_flattened_attributes().is_err());
+        assert!(attrs.try_find_attribute("good").is_err());
+        let expanded = attrs.flattened_attributes();
+        assert_eq!(expanded.len(), 2);
+        assert!(expanded[0].is_ident("good"));
+        assert!(expanded[1].is_ident("last"));
+        assert!(attrs.find_attribute("y").is_empty());
+    }
+
+    #[test]
+    fn empty_inner_guard_stays_invalid() {
+        let attrs: Vec<Attribute> = vec![parse_quote!(#[cfg_attr(true, cfg_attr(, foo), bar)])];
+        for expanded in [
+            attrs.try_flattened_attributes().unwrap(),
+            attrs.flattened_attributes(),
+        ] {
+            assert_eq!(expanded.len(), 2);
+            assert!(expanded[0].parse_condition().is_err());
+            assert!(expanded[1].parse_condition().is_ok());
+        }
+    }
+
+    #[test]
+    fn signed_literals_match_direct_metadata_at_every_boundary() {
+        for value in [quote!(-1), quote!(-1.25f64), quote!(-LIMIT), quote!(-1 + 2)] {
+            let direct: Attribute = parse_quote!(#[n = #value]);
+            let attrs: Vec<Attribute> = vec![
+                parse_quote!(#[cfg_attr(a, n = #value)]),
+                parse_quote!(#[cfg_attr(a, n = #value,)]),
+                parse_quote!(#[cfg_attr(a, n = #value, sibling)]),
+            ];
+            for found in [
+                attrs.try_find_attribute("n").unwrap(),
+                attrs.find_attribute("n"),
+            ] {
+                assert_eq!(found.len(), 3);
+                for entry in found {
+                    let ExpandedAttr::Nested { attr, .. } = entry else {
+                        panic!("expected nested metadata");
+                    };
+                    assert_eq!(attr, direct.meta);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn name_value_expressions_preserve_siblings() {
+        let attrs: Vec<Attribute> = vec![
+            parse_quote!(#[answer = 1 < 2]),
+            parse_quote!(#[combine = |a, b| a + b]),
+            parse_quote!(#[make = build::<fn() -> A, B>()]),
+            parse_quote!(
+                #[cfg_attr(
+                    unix,
+                    answer = 1 < 2,
+                    combine = |a, b| a + b,
+                    make = build::<fn() -> A, B>(),
+                    next
+                )]
+            ),
+        ];
+        for expanded in [
+            attrs.flattened_attributes(),
+            attrs.try_flattened_attributes().unwrap(),
+        ] {
+            assert_eq!(expanded.len(), 7);
+            for (nested, direct) in expanded[3..6].iter().zip(&attrs) {
+                let ExpandedAttr::Nested { attr, .. } = nested else {
+                    panic!("expected nested name-value entry")
+                };
+                assert_eq!(attr, &direct.meta);
+                assert_eq!(compact_tokens(nested_condition(nested)), "unix");
+            }
+            assert!(expanded[6].is_ident("next"));
+        }
     }
 
     #[test]
@@ -582,6 +800,60 @@ mod tests {
         for source in ["true()", "false = \"value\""] {
             assert!(syn::parse_str::<CfgPredicate>(source).is_err(), "{source}");
         }
+    }
+
+    #[test]
+    fn raw_cfg_attr_expands_at_each_level() {
+        let attrs: Vec<Attribute> = vec![
+            parse_quote!(#[r#cfg_attr(unix, foo)]),
+            parse_quote!(#[cfg_attr(unix, r#cfg_attr(debug, foo))]),
+            parse_quote!(#[other::r#cfg_attr(false, foo)]),
+        ];
+        for found in [
+            attrs.find_attribute("foo"),
+            attrs.try_find_attribute("foo").unwrap(),
+        ] {
+            assert_eq!(found.len(), 2);
+            assert_eq!(compact_tokens(nested_condition(&found[0])), "unix");
+            assert_eq!(
+                compact_tokens(nested_condition(&found[1])),
+                "all(unix,debug)"
+            );
+        }
+    }
+
+    #[test]
+    fn raw_predicate_operators_keep_raw_option_names() {
+        let raw = quote!(r#all(
+            r#any(true, skipped),
+            r#not(false),
+            r#true,
+            r#feature = "x"
+        ));
+        let parsed = syn::parse2::<CfgPredicate>(raw.clone()).unwrap();
+        let attrs: Vec<Attribute> = vec![parse_quote!(#[cfg_attr(#raw, foo)])];
+        let expanded = attrs.try_flattened_attributes().unwrap();
+        assert_eq!(nested_condition(&expanded[0]).to_string(), raw.to_string());
+        assert_eq!(expanded[0].parse_condition().unwrap(), Some(parsed.clone()));
+        let mut names = Vec::new();
+        assert!(parsed.evaluate(|option| {
+            let name = match option {
+                CfgOption::Flag(name) | CfgOption::NameValue { name, .. } => name,
+            };
+            names.push(name.to_string());
+            true
+        }));
+        assert_eq!(names, ["r#true", "r#feature"]);
+    }
+
+    #[test]
+    fn suffixed_cfg_strings_are_invalid() {
+        let error = syn::parse_str::<CfgPredicate>(r#"feature = "x"suffix"#).unwrap_err();
+        assert!(error.to_string().contains("suffix"));
+        assert!(syn::parse_str::<CfgPredicate>(r#"feature = r"x""#).is_ok());
+        let attrs: Vec<Attribute> = vec![parse_quote!(#[cfg_attr(feature = r"x"suffix, foo)])];
+        let expanded = attrs.try_flattened_attributes().unwrap();
+        assert!(expanded[0].parse_condition().is_err());
     }
 
     #[test]

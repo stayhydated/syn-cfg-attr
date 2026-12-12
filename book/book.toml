@@ -8,6 +8,7 @@ title = "syn-cfg-attr"
 edition = "2024"
 
 [build]
+create-missing = false
 
 [output.html.playground]
 runnable = false

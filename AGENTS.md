@@ -57,10 +57,10 @@ Choose the check for the edited surface:
 | Rustdoc examples | `cargo test -p syn-cfg-attr --doc --locked`. |
 | API documentation rendering | `cargo doc -p syn-cfg-attr --no-deps --locked`. `just test-docs` builds workspace documentation and opens it in a browser. |
 | Markdown | `rumdl check README.md AGENTS.md book/src skills/use-syn-cfg-attr`. |
-| Book | `MDBOOK_BUILD__CREATE_MISSING=false cargo xtask build book`. |
+| Book | `cargo xtask build book`. |
 | Consumer skill | Run the skill-creator `scripts/quick_validate.py` helper against `skills/use-syn-cfg-attr/` when available. |
 | Portal destinations or route manifest | `cargo test -p web --lib --locked`. |
-| Site, sitemap, or llms assembly | `MDBOOK_BUILD__CREATE_MISSING=false just web-build`. |
+| Site, sitemap, or llms assembly | `just web-build`. |
 
 Use `just check`, `just test`, or `just clippy` when a change spans the workspace.
 `just quality` checks derive order, TOML, Markdown, spelling, workflows, and shell
@@ -71,17 +71,7 @@ or unavailable checks.
 Use actionlint 1.7.12 locally, matching CI's
 `rhysd/actionlint:1.7.12` container tag.
 
-`README.md` is not included in the crate's rustdoc, and `cargo doc` only renders
-documentation. Check README and book snippets separately with a fresh library
-build and explicit dependencies; `mdbook test -L` alone does not link these
-snippets:
-
-```bash
-set -e
-docs_target=$(mktemp -d)
-cargo build -p syn-cfg-attr --lib --locked --target-dir "$docs_target"
-for source in README.md book/src/*.md; do
-    rustdoc --test --edition 2024 "$source" -L "$docs_target/debug/deps" \
-        --extern syn_cfg_attr --extern syn --extern proc_macro2 --extern quote
-done
-```
+The crate's doctests also run the Rust snippets in the README, book, and consumer skill through
+`src/guide_examples.rs`. When adding a book chapter, register it there alongside
+the entry in `book/src/SUMMARY.md`. Use `cargo test -p syn-cfg-attr --doc --locked`
+to check all examples or append `guide_examples` to run only those snippets.

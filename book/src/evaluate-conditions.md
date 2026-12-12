@@ -43,9 +43,14 @@ assert!(enabled);
 
 - bare identifier flags such as `unix`;
 - boolean literals `true` and `false`;
-- identifier and string-literal pairs such as `feature = "serde"`;
+- identifiers paired with unsuffixed strings such as `feature = "serde"`;
 - `all(...)` and `any(...)` predicate lists;
 - `not(...)` with exactly one predicate.
+
+Raw operator names such as `r#all` behave like `all`. Option names keep their
+original spelling, so `r#true` reaches the callback as a flag. To compare
+`r#feature` and `feature` as the same key, import `syn::ext::IdentExt` and use
+`name.unraw() == "feature"`.
 
 Other condition syntax returns `syn::Error` from `parse_condition()`. The
 evaluator short-circuits `all(...)` at the first false predicate and `any(...)`

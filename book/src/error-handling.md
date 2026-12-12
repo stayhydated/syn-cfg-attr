@@ -28,12 +28,18 @@ the other parseable entries:
 ```rust
 # use syn::{Attribute, parse_quote};
 # use syn_cfg_attr::AttributeHelpers;
-# let attrs: Vec<Attribute> = vec![parse_quote!(
-#     #[cfg_attr(feature = "broken", serde + invalid, serde(default))]
-# )];
-let serde_attrs = attrs.find_attribute("serde");
-assert_eq!(serde_attrs.len(), 1);
+let attrs: Vec<Attribute> = vec![parse_quote!(
+    #[cfg_attr(feature = "broken", bad = x <, serde(default), number = 3 > 1)]
+)];
+let kept = attrs.flattened_attributes();
+assert_eq!(kept.len(), 2);
+assert!(kept[0].is_ident("serde"));
+assert!(kept[1].is_ident("number"));
 ```
+
+The incomplete comparison `bad = x <` is skipped. Both remaining attributes
+keep their original guard. A malformed guard such as `x < y` is a separate
+case. Both expansion modes preserve it for `parse_condition()` to diagnose.
 
 ## Handle later parsing errors
 
@@ -41,7 +47,8 @@ Argument and condition parsing remain fallible after expansion:
 
 - `ExpandedAttr::parse_args<T>()` reports a non-list attribute or invalid `T`.
 - `ExpandedAttr::parse_condition()` reports a preserved condition that is not a
-  supported `CfgPredicate`.
+  supported `CfgPredicate`. For example, `#[cfg_attr(unix, cfg_attr(, foo))]`
+  expands to a `foo` entry, but its missing inner guard makes parsing fail.
 
 The argument parser must consume the entire list in both direct and nested
 attributes. For example, `parse_args::<syn::LitInt>()` rejects `foo(1, 2)` rather

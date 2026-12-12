@@ -1,70 +1,116 @@
-use proc_macro2::{TokenStream, TokenTree, token_stream};
+use proc_macro2::{TokenStream, TokenTree};
+use quote::ToTokens as _;
+use syn::{
+    Expr, Meta, Result, Token, UnOp,
+    parse::{ParseStream, discouraged::Speculative as _},
+};
 
-/// Splits a TokenStream by top-level commas, respecting recursive depths of
-/// parentheses `()`, brackets `[]`, and braces `{}`.
-///
-/// Splits arguments of `cfg_attr(condition, attr1, attr2)` where `attr1` or
-/// `attr2` might contain complex tokens.
-pub struct CommaSplitter {
-    input: token_stream::IntoIter,
-    current_buffer: TokenStream,
-    depth: usize,
-}
-
-impl CommaSplitter {
-    pub fn new(tokens: TokenStream) -> Self {
-        Self {
-            input: tokens.into_iter(),
-            current_buffer: TokenStream::new(),
-            depth: 0,
+/// Let syn distinguish comparison operators, generic arguments and closure
+/// parameters in name-value expressions. Only commit a complete entry so that
+/// best-effort recovery can restart from the original token on error.
+pub(super) fn parse_entry(input: ParseStream<'_>) -> Result<Meta> {
+    let entry = input.fork();
+    let mut meta = entry.parse::<Meta>()?;
+    if !entry.is_empty() {
+        entry.parse::<Token![,]>()?;
+        // syn recognizes a signed literal as Expr::Lit only at end of input.
+        // Give that entry the same boundary it would have in a direct attribute.
+        if let Meta::NameValue(pair) = &meta
+            && let Expr::Unary(unary) = &pair.value
+            && matches!(unary.op, UnOp::Neg(_))
+            && matches!(*unary.expr, Expr::Lit(_))
+        {
+            meta = syn::parse2(meta.into_token_stream())?;
         }
     }
+    input.advance_to(&entry);
+    Ok(meta)
 }
 
-impl Iterator for CommaSplitter {
-    type Item = TokenStream;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        loop {
-            match self.input.next() {
-                Some(tt) => {
-                    match &tt {
-                        TokenTree::Punct(p) if p.as_char() == ',' && self.depth == 0 => {
-                            // Split point found at top-level comma.
-                            let stream = std::mem::take(&mut self.current_buffer);
-                            return Some(stream);
-                        },
-                        TokenTree::Group(_g) => {
-                            // Groups (parens, brackets, braces) contain their own token streams.
-                            // We treat the entire group as a single token unit at this level,
-                            // so we don't need to manually track depth for them.
-                            self.current_buffer.extend([tt]);
-                        },
-                        TokenTree::Punct(p) => {
-                            // Track angle brackets for proper handling of generics like `Type<A, B>`.
-                            if p.as_char() == '<' {
-                                self.depth += 1;
-                            } else if p.as_char() == '>' {
-                                self.depth = self.depth.saturating_sub(1);
-                            }
-                            self.current_buffer.extend([tt]);
-                        },
-                        _ => {
-                            self.current_buffer.extend([tt]);
-                        },
+/// Look for the matching `>` without validating the contents. Even a malformed
+/// generic list can contain identifiers that must not become sibling entries.
+fn skip_angle_group(input: ParseStream<'_>) -> Result<bool> {
+    input.parse::<Token![<]>()?;
+    let mut depth = 1usize;
+    while !input.is_empty() {
+        if input.peek(Token![->]) {
+            input.parse::<Token![->]>()?;
+        } else if let TokenTree::Punct(punct) = input.parse::<TokenTree>()? {
+            match punct.as_char() {
+                '<' => depth += 1,
+                '>' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        // In `x < y, good, n = 3 > 1` the right operand
+                        // belongs to a later comparison, not a generic list.
+                        return Ok(!input.peek(syn::Lit) && !input.peek(syn::Ident));
                     }
                 },
-                None => {
-                    if !self.current_buffer.is_empty() {
-                        let stream = std::mem::take(&mut self.current_buffer);
-                        return Some(stream);
-                    } else {
-                        return None;
-                    }
-                },
+                _ => {},
             }
         }
     }
+    Ok(false)
+}
+
+/// Only consume a complete closure parameter list. The body may be the
+/// reason syn rejected this entry, so parse the patterns independently.
+fn skip_closure_inputs(input: ParseStream<'_>) -> Result<()> {
+    input.parse::<Token![|]>()?;
+    while !input.peek(Token![|]) {
+        input.call(syn::Attribute::parse_outer)?;
+        input.call(syn::Pat::parse_single)?;
+        if input.peek(Token![:]) {
+            input.parse::<Token![:]>()?;
+            input.parse::<syn::Type>()?;
+        }
+        if !input.peek(Token![,]) {
+            break;
+        }
+        input.parse::<Token![,]>()?;
+    }
+    input.parse::<Token![|]>()?;
+    Ok(())
+}
+
+/// Take one raw guard or skip one malformed entry, including its separator.
+/// Delimited groups are single tokens. Also keep commas inside generic
+/// arguments and closure parameters when recovering from invalid metadata.
+pub(super) fn take_chunk(input: ParseStream<'_>) -> Result<TokenStream> {
+    let mut tokens = TokenStream::new();
+    let mut after_literal = false;
+    let mut closure_start = false;
+    while !input.is_empty() {
+        if input.peek(Token![,]) {
+            input.parse::<Token![,]>()?;
+            break;
+        }
+        // A literal cannot take type arguments. In `1 < 2, other = 3 > 4`
+        // the intervening tokens would also parse as generic arguments.
+        let angle = !after_literal && input.peek(Token![<]);
+        if angle || (closure_start && input.peek(Token![|])) {
+            let ahead = input.fork();
+            let complete = if angle {
+                skip_angle_group(&ahead)?
+            } else {
+                skip_closure_inputs(&ahead).is_ok()
+            };
+            if complete {
+                // Copy the original tokens, including punctuation spacing.
+                while input.cursor() != ahead.cursor() {
+                    tokens.extend([input.parse::<TokenTree>()?]);
+                }
+                closure_start = false;
+                continue;
+            }
+        }
+        closure_start =
+            input.peek(Token![=]) || input.peek(Token![move]) || input.peek(Token![async]);
+        let token = input.parse::<TokenTree>()?;
+        after_literal = matches!(token, TokenTree::Literal(_));
+        tokens.extend([token]);
+    }
+    Ok(tokens)
 }
 
 #[cfg(test)]
@@ -73,17 +119,31 @@ mod tests {
     use proptest::prelude::*;
     use quote::quote;
 
+    fn split(tokens: TokenStream) -> std::vec::IntoIter<TokenStream> {
+        use syn::parse::Parser as _;
+        let parser = |input: ParseStream<'_>| {
+            let mut chunks = Vec::new();
+            while !input.is_empty() {
+                chunks.push(take_chunk(input)?);
+            }
+            Ok(chunks)
+        };
+        parser.parse2(tokens).unwrap().into_iter()
+    }
+
     proptest! {
         #![proptest_config(crate::property_tests::property_config())]
 
         #[test]
-        fn generated_chunks_preserve_groups_and_generic_boundaries(chunks in prop::collection::vec((0u8..4, 0u8..4), 0..17), trailing in any::<bool>()) {
+        fn generated_chunks_preserve_groups_and_generic_boundaries(chunks in prop::collection::vec((0u8..6, 0u8..4), 0..17), trailing in any::<bool>()) {
             let expected = chunks.iter().map(|(kind, id)| {
                 let source = match kind {
                     0 => format!("item{id}"),
                     1 => format!("call([item{id}, x], {{ y, z }})"),
                     2 => format!("Type<Item{id}, Vec<Other>>"),
-                    _ => format!("answer = {id} > 0"),
+                    3 => format!("answer = {id} > 0"),
+                    4 => format!("answer = {id} < 1"),
+                    _ => format!("Type<fn() -> Item{id}, Other>"),
                 };
                 source.parse::<TokenStream>().unwrap()
             }).collect::<Vec<_>>();
@@ -93,7 +153,7 @@ mod tests {
                 input.extend(chunk.clone());
             }
             if trailing && !expected.is_empty() { input.extend(quote!(,)); }
-            let actual = CommaSplitter::new(input).map(|tokens| tokens.to_string()).collect::<Vec<_>>();
+            let actual = split(input).map(|tokens| tokens.to_string()).collect::<Vec<_>>();
             let expected = expected.iter().map(ToString::to_string).collect::<Vec<_>>();
             prop_assert_eq!(actual, expected);
         }
@@ -101,7 +161,7 @@ mod tests {
         #[test]
         fn consecutive_commas_keep_interior_empty_chunks(count in 1usize..17) {
             let input = ",".repeat(count).parse::<TokenStream>().unwrap();
-            let actual = CommaSplitter::new(input).collect::<Vec<_>>();
+            let actual = split(input).collect::<Vec<_>>();
             prop_assert_eq!(actual.len(), count);
             prop_assert!(actual.iter().all(TokenStream::is_empty));
         }
@@ -110,7 +170,7 @@ mod tests {
     #[test]
     fn test_split_simple() {
         let ts = quote! { a, b, c };
-        let splitter = CommaSplitter::new(ts);
+        let splitter = split(ts);
         let parts: Vec<String> = splitter.map(|s| s.to_string()).collect();
         assert_eq!(parts, vec!["a", "b", "c"]);
     }
@@ -119,7 +179,7 @@ mod tests {
     fn test_split_with_group() {
         let ts = quote! { fn_call(a, b), c };
         // Group logic ensures `fn_call(a, b)` is treated as one item before the comma.
-        let splitter = CommaSplitter::new(ts);
+        let splitter = split(ts);
         let parts: Vec<String> = splitter.map(|s| s.to_string()).collect();
         assert_eq!(parts[0], "fn_call (a , b)");
         assert_eq!(parts[1], "c");
@@ -128,7 +188,7 @@ mod tests {
     #[test]
     fn test_split_with_generics() {
         let ts = quote! { Type<A, B>, C };
-        let splitter = CommaSplitter::new(ts);
+        let splitter = split(ts);
         let parts: Vec<String> = splitter.map(|s| s.to_string()).collect();
         assert_eq!(parts.len(), 2);
         assert_eq!(parts[0].replace(" ", ""), "Type<A,B>");
@@ -138,7 +198,7 @@ mod tests {
     #[test]
     fn test_split_trailing_comma() {
         let ts = quote! { a, b, };
-        let splitter = CommaSplitter::new(ts);
+        let splitter = split(ts);
         let parts: Vec<String> = splitter.map(|s| s.to_string()).collect();
         assert_eq!(parts, vec!["a", "b"]);
     }
@@ -146,7 +206,7 @@ mod tests {
     #[test]
     fn test_split_nested_groups() {
         let ts = quote! { (a, (b, c)), d };
-        let splitter = CommaSplitter::new(ts);
+        let splitter = split(ts);
         let parts: Vec<String> = splitter.map(|s| s.to_string()).collect();
         assert_eq!(parts.len(), 2);
         // Spacing varies by quote versions, just check content
@@ -157,7 +217,7 @@ mod tests {
     #[test]
     fn test_split_mixed_delimiters() {
         let ts = quote! { [a, {b, c}], (d) };
-        let splitter = CommaSplitter::new(ts);
+        let splitter = split(ts);
         let parts: Vec<String> = splitter.map(|s| s.to_string()).collect();
         assert_eq!(parts.len(), 2);
         assert!(parts[0].contains("["));
@@ -168,14 +228,14 @@ mod tests {
     #[test]
     fn test_split_empty() {
         let ts = quote! {};
-        let mut splitter = CommaSplitter::new(ts);
+        let mut splitter = split(ts);
         assert!(splitter.next().is_none());
     }
 
     #[test]
     fn test_split_only_commas() {
         let ts = quote! { , , };
-        let splitter = CommaSplitter::new(ts);
+        let splitter = split(ts);
         let parts: Vec<String> = splitter.map(|s| s.to_string()).collect();
         assert_eq!(parts.len(), 2);
         assert_eq!(parts[0], "");
@@ -185,7 +245,7 @@ mod tests {
     #[test]
     fn test_complex_generics_recursion() {
         let ts = quote! { Type<A, Vec<B>>, C };
-        let splitter = CommaSplitter::new(ts);
+        let splitter = split(ts);
         let parts: Vec<String> = splitter.map(|s| s.to_string()).collect();
         assert_eq!(parts.len(), 2);
         let p0 = parts[0].replace(" ", "");
@@ -194,9 +254,38 @@ mod tests {
     }
 
     #[test]
+    fn comparisons_in_separate_entries_do_not_form_generics() {
+        let parts = split(quote!(answer = 0 < 1, answer = 0 > 0))
+            .map(|tokens| tokens.to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(parts, ["answer = 0 < 1", "answer = 0 > 0"]);
+    }
+
+    #[test]
+    fn recovery_distinguishes_comparisons_from_generic_arguments() {
+        let chunks = split(quote!(x < y, good, n = high > low, Type<A, B>, last))
+            .map(|tokens| tokens.to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            chunks,
+            ["x < y", "good", "n = high > low", "Type < A , B >", "last"]
+        );
+    }
+
+    #[test]
+    fn recovery_only_groups_complete_closure_parameters() {
+        let input = quote!(bad = move |a: Pair<X, Y>, b, c| a +, keep, other = |x, last);
+        let chunks = split(input)
+            .map(|tokens| tokens.to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(chunks.len(), 4);
+        assert_eq!(&chunks[1..], ["keep", "other = | x", "last"]);
+    }
+
+    #[test]
     fn test_split_after_top_level_greater_than() {
         let ts = quote! { answer = 2 > 1, next };
-        let splitter = CommaSplitter::new(ts);
+        let splitter = split(ts);
         let parts: Vec<String> = splitter.map(|s| s.to_string()).collect();
 
         assert_eq!(parts.len(), 2);
