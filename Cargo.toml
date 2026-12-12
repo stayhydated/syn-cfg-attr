@@ -11,11 +11,11 @@ version = "0.4.0"
 
 [workspace.dependencies]
 anyhow = "1.0.105"
-clap = "4.6.9"
+clap = "4.6.10"
 dioxus = { default-features = false, version = "=0.7.10" }
-stayhydated-dioxus = { git = "https://github.com/stayhydated/shared", rev = "80f892468145d54e0d89bb71e14a81f71a156fdb" }
-stayhydated-site = { git = "https://github.com/stayhydated/shared", rev = "80f892468145d54e0d89bb71e14a81f71a156fdb" }
-stayhydated-xtask = { git = "https://github.com/stayhydated/shared", rev = "80f892468145d54e0d89bb71e14a81f71a156fdb" }
+stayhydated-dioxus = { git = "https://github.com/stayhydated/shared", rev = "dff72ff515a396952ecca2375547f759a0e97b2c" }
+stayhydated-site = { git = "https://github.com/stayhydated/shared", rev = "dff72ff515a396952ecca2375547f759a0e97b2c" }
+stayhydated-xtask = { git = "https://github.com/stayhydated/shared", rev = "dff72ff515a396952ecca2375547f759a0e97b2c" }
 web = { path = "web" }
 
 [package]
