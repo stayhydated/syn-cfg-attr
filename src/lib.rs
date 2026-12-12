@@ -308,8 +308,8 @@ pub trait AttributeHelpers {
 
     /// Finds all attributes matching the given identifier, including those inside `cfg_attr`.
     ///
-    /// This is a convenience method that calls [`flattened_attributes`](Self::flattened_attributes)
-    /// and filters by the given `ident`.
+    /// Results are in source order, as if [`flattened_attributes`](Self::flattened_attributes)
+    /// were filtered with [`ExpandedAttr::is_ident`].
     fn find_attribute(&self, ident: &str) -> Vec<ExpandedAttr> {
         self.flattened_attributes()
             .into_iter()
@@ -321,7 +321,8 @@ pub trait AttributeHelpers {
     ///
     /// # Errors
     ///
-    /// Returns an error when a `cfg_attr` nested entry cannot be parsed as [`Meta`].
+    /// Returns an error when a `cfg_attr` nested entry cannot be parsed as [`Meta`],
+    /// even if the entry has a different name.
     fn try_find_attribute(&self, ident: &str) -> Result<Vec<ExpandedAttr>> {
         Ok(self
             .try_flattened_attributes()?
@@ -339,24 +340,48 @@ impl AttributeHelpers for Vec<Attribute> {
     fn try_flattened_attributes(&self) -> Result<Vec<ExpandedAttr>> {
         self.as_slice().try_flattened_attributes()
     }
+
+    fn find_attribute(&self, ident: &str) -> Vec<ExpandedAttr> {
+        self.as_slice().find_attribute(ident)
+    }
+
+    fn try_find_attribute(&self, ident: &str) -> Result<Vec<ExpandedAttr>> {
+        self.as_slice().try_find_attribute(ident)
+    }
 }
 
 impl AttributeHelpers for [Attribute] {
     fn flattened_attributes(&self) -> Vec<ExpandedAttr> {
-        let mut results = Vec::new();
-        for attr in self {
-            let _ = flatten_attr_recursive(attr, &mut results, None, InvalidNestedEntry::Skip);
-        }
-        results
+        collect_attributes(self, None)
     }
 
     fn try_flattened_attributes(&self) -> Result<Vec<ExpandedAttr>> {
-        let mut results = Vec::new();
-        for attr in self {
-            flatten_attr_recursive(attr, &mut results, None, InvalidNestedEntry::Report)?;
-        }
-        Ok(results)
+        try_collect_attributes(self, None)
     }
+
+    fn find_attribute(&self, ident: &str) -> Vec<ExpandedAttr> {
+        collect_attributes(self, Some(ident))
+    }
+
+    fn try_find_attribute(&self, ident: &str) -> Result<Vec<ExpandedAttr>> {
+        try_collect_attributes(self, Some(ident))
+    }
+}
+
+fn collect_attributes(attrs: &[Attribute], ident: Option<&str>) -> Vec<ExpandedAttr> {
+    let mut results = Vec::new();
+    for attr in attrs {
+        let _ = flatten_attr_recursive(attr, &mut results, None, InvalidNestedEntry::Skip, ident);
+    }
+    results
+}
+
+fn try_collect_attributes(attrs: &[Attribute], ident: Option<&str>) -> Result<Vec<ExpandedAttr>> {
+    let mut results = Vec::new();
+    for attr in attrs {
+        flatten_attr_recursive(attr, &mut results, None, InvalidNestedEntry::Report, ident)?;
+    }
+    Ok(results)
 }
 
 #[derive(Clone, Copy)]
@@ -374,9 +399,12 @@ fn flatten_attr_recursive(
     results: &mut Vec<ExpandedAttr>,
     parent_condition: Option<&TokenStream>,
     invalid_nested_entry: InvalidNestedEntry,
+    ident: Option<&str>,
 ) -> Result<()> {
     use syn::parse::Parser as _;
 
+    // Filter only leaves. Every wrapper still needs parsing for diagnostics and recovery.
+    let matches = |path: &Path| ident.is_none_or(|name| path.is_ident(name));
     if is_cfg_attr(attr.path()) {
         let tokens = match &attr.meta {
             Meta::List(list) => &list.tokens,
@@ -408,15 +436,17 @@ fn flatten_attr_recursive(
                             results,
                             Some(&combined_condition),
                             invalid_nested_entry,
+                            ident,
                         )?;
                     },
-                    Ok(nested_meta) => {
+                    Ok(nested_meta) if matches(nested_meta.path()) => {
                         results.push(ExpandedAttr::Nested {
                             attr: nested_meta,
                             condition: combined_condition.clone(),
                             original: Box::new(attr.clone()),
                         });
                     },
+                    Ok(_) => {},
                     Err(error) => match invalid_nested_entry {
                         InvalidNestedEntry::Report => return Err(error),
                         InvalidNestedEntry::Skip => {
@@ -428,7 +458,7 @@ fn flatten_attr_recursive(
             Ok(())
         };
         expand.parse2(tokens.clone())?;
-    } else {
+    } else if matches(attr.path()) {
         results.push(ExpandedAttr::Direct(attr.clone()));
     }
 
@@ -685,6 +715,38 @@ mod tests {
 
         let bars = attrs.find_attribute("bar");
         assert_eq!(bars.len(), 2);
+    }
+
+    #[test]
+    fn filtering_preserves_order_and_errors_in_unrelated_entries() {
+        let inner: Meta = parse_quote!(r#cfg_attr(b, bad = |x, hidden| x +, foo(2)));
+        let attrs: Vec<Attribute> = vec![
+            parse_quote!(#[foo(1)]),
+            parse_quote!(#[cfg_attr(a, #inner, other::foo(0), foo(3))]),
+            parse_quote!(#[cfg_attr]),
+            parse_quote!(#[foo(4)]),
+        ];
+
+        // The malformed closure precedes another error and follows a match.
+        let first = attrs.try_flattened_attributes().err().unwrap().to_string();
+        for name in ["foo", "absent"] {
+            let error = attrs.try_find_attribute(name).err().unwrap();
+            assert_eq!(error.to_string(), first);
+        }
+
+        assert!(attrs.find_attribute("hidden").is_empty());
+        let found = attrs.as_slice().find_attribute("foo");
+        let values = found
+            .iter()
+            .map(|attr| attr.parse_args::<syn::LitInt>().unwrap().to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(values, ["1", "2", "3", "4"]);
+        assert_eq!(compact_tokens(nested_condition(&found[1])), "all(a,b)");
+        assert_eq!(compact_tokens(nested_condition(&found[2])), "a");
+        let ExpandedAttr::Nested { original, .. } = &found[1] else {
+            panic!("expected the inner wrapper");
+        };
+        assert_eq!(original.meta, inner);
     }
 
     #[test]
