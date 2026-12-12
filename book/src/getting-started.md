@@ -45,7 +45,7 @@ fn main() -> syn::Result<()> {
 }
 ```
 
-`try_find_attribute` expands recursively before filtering. The result contains
+`try_find_attribute` collects matches during recursive expansion. The result contains
 both the direct `serde` attribute and the `serde` entry guarded by
 `feature = "json"`. A successful run completes both `Meta` parses.
 

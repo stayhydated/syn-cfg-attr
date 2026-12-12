@@ -28,8 +28,8 @@ only when partial discovery is an explicit product decision.
 
 The filtered methods use single-identifier matching. Use an expansion method
 and filter `ExpandedAttr::path()` yourself for qualified or consumer-defined
-path rules. Fallible filtering expands the entire input first, so malformed
-nested metadata can fail the call even when it has another attribute name.
+path rules. Fallible filtering still checks unrelated nested entries, so
+malformed metadata under another name can fail the call.
 
 ## Expand and parse attributes
 
