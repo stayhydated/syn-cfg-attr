@@ -1,6 +1,7 @@
 use proc_macro2::{TokenStream, TokenTree};
+use quote::ToTokens as _;
 use syn::{
-    Meta, Result, Token,
+    Expr, Meta, Result, Token, UnOp,
     parse::{ParseStream, discouraged::Speculative as _},
 };
 
@@ -9,9 +10,18 @@ use syn::{
 /// best-effort recovery can restart from the original token on error.
 pub(super) fn parse_entry(input: ParseStream<'_>) -> Result<Meta> {
     let entry = input.fork();
-    let meta = entry.parse()?;
+    let mut meta = entry.parse::<Meta>()?;
     if !entry.is_empty() {
         entry.parse::<Token![,]>()?;
+        // syn recognizes a signed literal as Expr::Lit only at end of input.
+        // Give that entry the same boundary it would have in a direct attribute.
+        if let Meta::NameValue(pair) = &meta
+            && let Expr::Unary(unary) = &pair.value
+            && matches!(unary.op, UnOp::Neg(_))
+            && matches!(*unary.expr, Expr::Lit(_))
+        {
+            meta = syn::parse2(meta.into_token_stream())?;
+        }
     }
     input.advance_to(&entry);
     Ok(meta)
@@ -31,7 +41,9 @@ fn skip_angle_group(input: ParseStream<'_>) -> Result<bool> {
                 '>' => {
                     depth -= 1;
                     if depth == 0 {
-                        return Ok(true);
+                        // In `x < y, good, n = 3 > 1` the right operand
+                        // belongs to a later comparison, not a generic list.
+                        return Ok(!input.peek(syn::Lit) && !input.peek(syn::Ident));
                     }
                 },
                 _ => {},
@@ -41,12 +53,33 @@ fn skip_angle_group(input: ParseStream<'_>) -> Result<bool> {
     Ok(false)
 }
 
+/// Only consume a complete closure parameter list. The body may be the
+/// reason syn rejected this entry, so parse the patterns independently.
+fn skip_closure_inputs(input: ParseStream<'_>) -> Result<()> {
+    input.parse::<Token![|]>()?;
+    while !input.peek(Token![|]) {
+        input.call(syn::Attribute::parse_outer)?;
+        input.call(syn::Pat::parse_single)?;
+        if input.peek(Token![:]) {
+            input.parse::<Token![:]>()?;
+            input.parse::<syn::Type>()?;
+        }
+        if !input.peek(Token![,]) {
+            break;
+        }
+        input.parse::<Token![,]>()?;
+    }
+    input.parse::<Token![|]>()?;
+    Ok(())
+}
+
 /// Take one raw guard or skip one malformed entry, including its separator.
-/// Groups are single tokens. Keep commas inside generic arguments together
-/// when recovering from metadata that syn could not parse.
+/// Delimited groups are single tokens. Also keep commas inside generic
+/// arguments and closure parameters when recovering from invalid metadata.
 pub(super) fn take_chunk(input: ParseStream<'_>) -> Result<TokenStream> {
     let mut tokens = TokenStream::new();
     let mut after_literal = false;
+    let mut closure_start = false;
     while !input.is_empty() {
         if input.peek(Token![,]) {
             input.parse::<Token![,]>()?;
@@ -54,18 +87,25 @@ pub(super) fn take_chunk(input: ParseStream<'_>) -> Result<TokenStream> {
         }
         // A literal cannot take type arguments. In `1 < 2, other = 3 > 4`
         // the intervening tokens would also parse as generic arguments.
-        if !after_literal && input.peek(Token![<]) {
-            // Only hide commas inside a complete generic argument list. An
-            // unmatched '<' must not consume the remaining sibling attributes.
+        let angle = !after_literal && input.peek(Token![<]);
+        if angle || (closure_start && input.peek(Token![|])) {
             let ahead = input.fork();
-            if skip_angle_group(&ahead)? {
+            let complete = if angle {
+                skip_angle_group(&ahead)?
+            } else {
+                skip_closure_inputs(&ahead).is_ok()
+            };
+            if complete {
                 // Copy the original tokens, including punctuation spacing.
                 while input.cursor() != ahead.cursor() {
                     tokens.extend([input.parse::<TokenTree>()?]);
                 }
+                closure_start = false;
                 continue;
             }
         }
+        closure_start =
+            input.peek(Token![=]) || input.peek(Token![move]) || input.peek(Token![async]);
         let token = input.parse::<TokenTree>()?;
         after_literal = matches!(token, TokenTree::Literal(_));
         tokens.extend([token]);
@@ -219,6 +259,27 @@ mod tests {
             .map(|tokens| tokens.to_string())
             .collect::<Vec<_>>();
         assert_eq!(parts, ["answer = 0 < 1", "answer = 0 > 0"]);
+    }
+
+    #[test]
+    fn recovery_distinguishes_comparisons_from_generic_arguments() {
+        let chunks = split(quote!(x < y, good, n = high > low, Type<A, B>, last))
+            .map(|tokens| tokens.to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            chunks,
+            ["x < y", "good", "n = high > low", "Type < A , B >", "last"]
+        );
+    }
+
+    #[test]
+    fn recovery_only_groups_complete_closure_parameters() {
+        let input = quote!(bad = move |a: Pair<X, Y>, b, c| a +, keep, other = |x, last);
+        let chunks = split(input)
+            .map(|tokens| tokens.to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(chunks.len(), 4);
+        assert_eq!(&chunks[1..], ["keep", "other = | x", "last"]);
     }
 
     #[test]

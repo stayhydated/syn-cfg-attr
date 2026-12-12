@@ -48,7 +48,7 @@ fn main() -> syn::Result<()> {
 
     println!("\nBest-effort helpers with malformed nested input");
     let malformed_attrs: Vec<Attribute> = vec![parse_quote!(
-        #[cfg_attr(feature = "broken", bad = 1 <, koruma(fallback))]
+        #[cfg_attr(feature = "broken", bad = |x, y, z| x +, koruma(fallback))]
     )];
 
     if let Err(error) = malformed_attrs.try_flattened_attributes() {

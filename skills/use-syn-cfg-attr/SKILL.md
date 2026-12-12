@@ -109,7 +109,7 @@ parse as `syn::Meta`. It preserves condition tokens for later parsing and treats
 an empty `cfg_attr()` list as producing no entries. A missing inner guard in
 `cfg_attr(unix, cfg_attr(, foo))` still fails `parse_condition()`. Apply any
 additional consumer syntax requirements separately. Best-effort recovery can
-retain later siblings after incomplete expressions such as `bad = 1 <`, so a
+retain later siblings after an incomplete comparison or closure body. A
 successful match does not establish that the entire input is valid.
 
 Propagate `syn::Error` from expansion, `parse_args`, and `parse_condition`

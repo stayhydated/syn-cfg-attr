@@ -214,7 +214,10 @@ proptest! {
         guard in predicates(),
         index in 0usize..4,
         recursive in any::<bool>(),
-        malformed in prop::sample::select(vec!["broken + tokens", "bad = 1 <", "bad<fn() -> A, B, C>", "bad<+, hidden, C>"]),
+        malformed in prop::sample::select(vec![
+            "broken + tokens", "bad = 1 <", "bad<fn() -> A, B, C>", "bad<+, hidden, C>",
+            "bad = |x, hidden, z| x +", "bad = async move |#[cfg(a)] x, hidden, z| x +",
+        ]),
     ) {
         let mut entries = vec!["left(1)", "middle(2)", "right(3)"];
         entries.insert(index, malformed);

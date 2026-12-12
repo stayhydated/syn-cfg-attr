@@ -29,15 +29,17 @@ the other parseable entries:
 # use syn::{Attribute, parse_quote};
 # use syn_cfg_attr::AttributeHelpers;
 let attrs: Vec<Attribute> = vec![parse_quote!(
-    #[cfg_attr(feature = "broken", bad = 1 <, serde(default))]
+    #[cfg_attr(feature = "broken", bad = x <, serde(default), number = 3 > 1)]
 )];
-let serde_attrs = attrs.find_attribute("serde");
-assert_eq!(serde_attrs.len(), 1);
+let kept = attrs.flattened_attributes();
+assert_eq!(kept.len(), 2);
+assert!(kept[0].is_ident("serde"));
+assert!(kept[1].is_ident("number"));
 ```
 
-In this example, the incomplete comparison `bad = 1 <` is skipped and
-`serde(default)` keeps its original guard. Use a fallible method to report the
-incomplete comparison instead.
+The incomplete comparison `bad = x <` is skipped. Both remaining attributes
+keep their original guard. A malformed guard such as `x < y` is a separate
+case. Both expansion modes preserve it for `parse_condition()` to diagnose.
 
 ## Handle later parsing errors
 
