@@ -19,8 +19,5 @@ jobs:
     uses: stayhydated/shared/.github/workflows/deploy-pages-compat.yml@dff72ff515a396952ecca2375547f759a0e97b2c
     with:
       dioxus-cli-version: "0.7.12"
-      build-command: |
-        cargo xtask build book
-        cargo xtask build llms-txt
-        cargo xtask build web
+      build-command: bash scripts/ci/site.sh
       artifact-path: web/dist
