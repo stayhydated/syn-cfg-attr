@@ -295,8 +295,10 @@ pub trait AttributeHelpers {
     /// This recursively processes nested `cfg_attr` and returns both direct attributes
     /// and attributes found inside `cfg_attr`, wrapped in [`ExpandedAttr`].
     /// Best-effort expansion skips nested entries that cannot be parsed as [`Meta`].
-    /// For example, `cfg_attr(unix, bad = |x, y, z| x +, good)` yields only `good`.
-    /// Use [`try_flattened_attributes`](Self::try_flattened_attributes) to report them.
+    /// In `cfg_attr(unix, bad = x <, good, n = 3 >= 1)` it keeps both `good` and `n`.
+    /// A broken closure body in `cfg_attr(unix, bad = || |x, y, z| x +, good)`
+    /// yields only `good`, even when a parameter looks like an attribute.
+    /// Use [`try_flattened_attributes`](Self::try_flattened_attributes) to report malformed entries.
     fn flattened_attributes(&self) -> Vec<ExpandedAttr>;
 
     /// Flattens all attributes and reports nested entries that cannot be parsed.
@@ -420,7 +422,7 @@ fn flatten_attr_recursive(
         };
 
         let expand = |input: ParseStream<'_>| {
-            let condition_stream = splitter::take_chunk(input)?;
+            let condition_stream = splitter::take_chunk(input, splitter::Chunk::Guard)?;
             let combined_condition = combine_conditions(parent_condition, condition_stream);
             while !input.is_empty() {
                 match splitter::parse_entry(input) {
@@ -450,7 +452,7 @@ fn flatten_attr_recursive(
                     Err(error) => match invalid_nested_entry {
                         InvalidNestedEntry::Report => return Err(error),
                         InvalidNestedEntry::Skip => {
-                            splitter::take_chunk(input)?;
+                            splitter::take_chunk(input, splitter::Chunk::InvalidEntry)?;
                         },
                     },
                 }
@@ -620,6 +622,37 @@ mod tests {
     }
 
     #[test]
+    fn comparison_recovery_preserves_complete_name_value_siblings() {
+        for value in [quote!(3 >= 1), quote!(high > (low + 1)), quote!(bits >> 2)] {
+            let direct: Attribute = parse_quote!(#[number = #value]);
+            let invalid_guard: Vec<Attribute> = vec![parse_quote!(
+                #[cfg_attr(x < y, good, number = #value, last)]
+            )];
+            let invalid_entry: Vec<Attribute> = vec![parse_quote!(
+                #[cfg_attr(unix, bad = x <, good, number = #value, last)]
+            )];
+
+            assert!(invalid_entry.try_find_attribute("good").is_err());
+            for (expanded, guard) in [
+                (invalid_guard.try_flattened_attributes().unwrap(), "x<y"),
+                (invalid_guard.flattened_attributes(), "x<y"),
+                (invalid_entry.flattened_attributes(), "unix"),
+            ] {
+                assert_eq!(expanded.len(), 3, "{value}");
+                assert!(expanded[0].is_ident("good"));
+                let ExpandedAttr::Nested { attr, .. } = &expanded[1] else {
+                    panic!("expected a nested number");
+                };
+                assert_eq!(attr, &direct.meta);
+                assert!(expanded[2].is_ident("last"));
+                for entry in expanded {
+                    assert_eq!(compact_tokens(nested_condition(&entry)), guard);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn recovery_skips_closure_parameters_when_the_body_is_invalid() {
         let attrs: Vec<Attribute> = vec![parse_quote!(
             #[cfg_attr(unix, bad = |x, y, z| x +, good, last)]
@@ -631,6 +664,50 @@ mod tests {
         assert!(expanded[0].is_ident("good"));
         assert!(expanded[1].is_ident("last"));
         assert!(attrs.find_attribute("y").is_empty());
+    }
+
+    #[test]
+    fn malformed_nested_closures_do_not_create_attributes_from_parameters() {
+        for prefix in [
+            quote!(||),
+            quote!(|outer|),
+            quote!(return),
+            quote!(break 'label),
+            quote!(yield),
+            quote!(const),
+            quote!(for<'a>),
+            quote!(!),
+        ] {
+            let direct: Attribute = parse_quote!(#[good = #prefix |x, hidden, z| x]);
+            let attrs: Vec<Attribute> = vec![parse_quote!(
+                #[cfg_attr(unix, bad = #prefix |x, hidden, z| x +, good = #prefix |x, hidden, z| x)]
+            )];
+            assert!(attrs.try_find_attribute("good").is_err());
+            assert!(attrs.find_attribute("hidden").is_empty(), "{prefix}");
+            let kept = attrs.flattened_attributes();
+            assert_eq!(kept.len(), 1, "{prefix}");
+            let ExpandedAttr::Nested { attr, .. } = &kept[0] else {
+                panic!("expected a nested closure");
+            };
+            assert_eq!(attr, &direct.meta);
+            assert_eq!(compact_tokens(nested_condition(&kept[0])), "unix");
+        }
+    }
+
+    #[test]
+    fn malformed_prefixes_do_not_expose_parameters_or_generic_bindings() {
+        for broken in [
+            quote!(bad + tokens = |x, hidden, z| x +),
+            quote!(bad + tokens = move |x, hidden, z| x +),
+            quote!(bad < A, hidden, Item = T > (value)),
+            quote!(bad<+, hidden, Item = T>(value)),
+        ] {
+            let attrs: Vec<Attribute> = vec![parse_quote!(#[cfg_attr(unix, #broken, good)])];
+            assert!(attrs.try_flattened_attributes().is_err());
+            let kept = attrs.flattened_attributes();
+            assert_eq!(kept.len(), 1, "{broken}");
+            assert!(kept[0].is_ident("good"));
+        }
     }
 
     #[test]

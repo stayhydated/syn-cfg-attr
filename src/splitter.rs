@@ -1,5 +1,5 @@
 use proc_macro2::{TokenStream, TokenTree};
-use quote::ToTokens as _;
+use quote::{ToTokens as _, quote};
 use syn::{
     Expr, Meta, Result, Token, UnOp,
     parse::{ParseStream, discouraged::Speculative as _},
@@ -29,20 +29,37 @@ pub(super) fn parse_entry(input: ParseStream<'_>) -> Result<Meta> {
 
 /// Look for the matching `>` without validating the contents. Even a malformed
 /// generic list can contain identifiers that must not become sibling entries.
-fn skip_angle_group(input: ParseStream<'_>) -> Result<bool> {
+fn skip_angle_group(input: ParseStream<'_>, in_expression: bool) -> Result<bool> {
+    let turbofish = input.parse::<Option<Token![::]>>()?.is_some();
     input.parse::<Token![<]>()?;
     let mut depth = 1usize;
+    let mut sibling = None;
     while !input.is_empty() {
         if input.peek(Token![->]) {
             input.parse::<Token![->]>()?;
         } else if let TokenTree::Punct(punct) = input.parse::<TokenTree>()? {
             match punct.as_char() {
                 '<' => depth += 1,
+                ',' if depth == 1 && !turbofish => sibling = Some(input.fork()),
                 '>' => {
                     depth -= 1;
                     if depth == 0 {
-                        // In `x < y, good, n = 3 > 1` the right operand
-                        // belongs to a later comparison, not a generic list.
+                        if input.is_empty() || input.peek(Token![,]) || input.peek(Token![::]) {
+                            return Ok(true);
+                        }
+                        // Before an entry's `=`, prefer a malformed generic
+                        // call like `bad<A, Item = T>(value)` over a comparison.
+                        if !in_expression && input.peek(syn::token::Paren) {
+                            return Ok(true);
+                        }
+                        // In `x < y, good, n = 3 >= 1` the apparent closing
+                        // bracket belongs to a complete name-value sibling.
+                        if let Some(entry) = sibling
+                            && matches!(parse_entry(&entry), Ok(Meta::NameValue(_)))
+                            && entry.cursor() > input.cursor()
+                        {
+                            return Ok(false);
+                        }
                         return Ok(!input.peek(syn::Lit) && !input.peek(syn::Ident));
                     }
                 },
@@ -53,33 +70,38 @@ fn skip_angle_group(input: ParseStream<'_>) -> Result<bool> {
     Ok(false)
 }
 
-/// Only consume a complete closure parameter list. The body may be the
-/// reason syn rejected this entry, so parse the patterns independently.
-fn skip_closure_inputs(input: ParseStream<'_>) -> Result<()> {
+/// Check the whole prefix with a stand-in body. This lets syn recognize a
+/// closure inside another expression without pairing unrelated bitwise pipes.
+fn skip_closure_inputs(input: ParseStream<'_>, prefix: Option<&TokenStream>) -> Result<()> {
     input.parse::<Token![|]>()?;
+    let mut params = TokenStream::new();
     while !input.peek(Token![|]) {
-        input.call(syn::Attribute::parse_outer)?;
-        input.call(syn::Pat::parse_single)?;
-        if input.peek(Token![:]) {
-            input.parse::<Token![:]>()?;
-            input.parse::<syn::Type>()?;
-        }
-        if !input.peek(Token![,]) {
-            break;
-        }
-        input.parse::<Token![,]>()?;
+        params.extend([input.parse::<TokenTree>()?]);
     }
     input.parse::<Token![|]>()?;
+    let closure = quote!(|#params| ());
+    if let Some(prefix) = prefix {
+        syn::parse2::<Meta>(quote!(#prefix #closure))?;
+    } else {
+        // A local introducer like `=` is enough even if the path was malformed.
+        syn::parse2::<syn::ExprClosure>(closure)?;
+    }
     Ok(())
+}
+
+pub(super) enum Chunk {
+    Guard,
+    InvalidEntry,
 }
 
 /// Take one raw guard or skip one malformed entry, including its separator.
 /// Delimited groups are single tokens. Also keep commas inside generic
 /// arguments and closure parameters when recovering from invalid metadata.
-pub(super) fn take_chunk(input: ParseStream<'_>) -> Result<TokenStream> {
+pub(super) fn take_chunk(input: ParseStream<'_>, kind: Chunk) -> Result<TokenStream> {
     let mut tokens = TokenStream::new();
     let mut after_literal = false;
     let mut closure_start = false;
+    let mut in_expression = matches!(kind, Chunk::Guard);
     while !input.is_empty() {
         if input.peek(Token![,]) {
             input.parse::<Token![,]>()?;
@@ -87,25 +109,28 @@ pub(super) fn take_chunk(input: ParseStream<'_>) -> Result<TokenStream> {
         }
         // A literal cannot take type arguments. In `1 < 2, other = 3 > 4`
         // the intervening tokens would also parse as generic arguments.
-        let angle = !after_literal && input.peek(Token![<]);
-        if angle || (closure_start && input.peek(Token![|])) {
+        let angle = (!after_literal && input.peek(Token![<]))
+            || (input.peek(Token![::]) && input.peek3(Token![<]));
+        if angle || input.peek(Token![|]) {
             let ahead = input.fork();
             let complete = if angle {
-                skip_angle_group(&ahead)?
+                skip_angle_group(&ahead, in_expression)?
             } else {
-                skip_closure_inputs(&ahead).is_ok()
+                skip_closure_inputs(&ahead, (!closure_start).then_some(&tokens)).is_ok()
             };
             if complete {
                 // Copy the original tokens, including punctuation spacing.
                 while input.cursor() != ahead.cursor() {
                     tokens.extend([input.parse::<TokenTree>()?]);
                 }
-                closure_start = false;
+                after_literal = false;
+                closure_start = !angle;
                 continue;
             }
         }
-        closure_start =
-            input.peek(Token![=]) || input.peek(Token![move]) || input.peek(Token![async]);
+        let equals = input.peek(Token![=]);
+        in_expression |= equals;
+        closure_start = equals || input.peek(Token![move]) || input.peek(Token![async]);
         let token = input.parse::<TokenTree>()?;
         after_literal = matches!(token, TokenTree::Literal(_));
         tokens.extend([token]);
@@ -117,14 +142,13 @@ pub(super) fn take_chunk(input: ParseStream<'_>) -> Result<TokenStream> {
 mod tests {
     use super::*;
     use proptest::prelude::*;
-    use quote::quote;
 
     fn split(tokens: TokenStream) -> std::vec::IntoIter<TokenStream> {
         use syn::parse::Parser as _;
         let parser = |input: ParseStream<'_>| {
             let mut chunks = Vec::new();
             while !input.is_empty() {
-                chunks.push(take_chunk(input)?);
+                chunks.push(take_chunk(input, Chunk::Guard)?);
             }
             Ok(chunks)
         };
@@ -273,6 +297,20 @@ mod tests {
     }
 
     #[test]
+    fn recovery_keeps_generic_bindings_inside_their_group() {
+        for input in [
+            quote!(bad<+, hidden, Item = T>, keep),
+            quote!(bad::<A, hidden, Item = T>(), keep),
+            quote!(bad = f::<A, hidden, Item = T>() +, keep),
+            quote!(bad = Type<A, hidden, Item = T>::VALUE +, keep),
+        ] {
+            let chunks = split(input).collect::<Vec<_>>();
+            assert_eq!(chunks.len(), 2, "{chunks:?}");
+            assert_eq!(chunks[1].to_string(), "keep");
+        }
+    }
+
+    #[test]
     fn recovery_only_groups_complete_closure_parameters() {
         let input = quote!(bad = move |a: Pair<X, Y>, b, c| a +, keep, other = |x, last);
         let chunks = split(input)
@@ -280,6 +318,14 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(chunks.len(), 4);
         assert_eq!(&chunks[1..], ["keep", "other = | x", "last"]);
+    }
+
+    #[test]
+    fn recovery_does_not_pair_bitwise_operators_across_siblings() {
+        let chunks = split(quote!(bad = a | b, keep, c | d, last))
+            .map(|tokens| tokens.to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(chunks, ["bad = a | b", "keep", "c | d", "last"]);
     }
 
     #[test]
