@@ -422,7 +422,7 @@ fn flatten_attr_recursive(
         };
 
         let expand = |input: ParseStream<'_>| {
-            let condition_stream = splitter::take_chunk(input)?;
+            let condition_stream = splitter::take_chunk(input, splitter::Chunk::Guard)?;
             let combined_condition = combine_conditions(parent_condition, condition_stream);
             while !input.is_empty() {
                 match splitter::parse_entry(input) {
@@ -452,7 +452,7 @@ fn flatten_attr_recursive(
                     Err(error) => match invalid_nested_entry {
                         InvalidNestedEntry::Report => return Err(error),
                         InvalidNestedEntry::Skip => {
-                            splitter::take_chunk(input)?;
+                            splitter::take_chunk(input, splitter::Chunk::InvalidEntry)?;
                         },
                     },
                 }
@@ -691,6 +691,22 @@ mod tests {
             };
             assert_eq!(attr, &direct.meta);
             assert_eq!(compact_tokens(nested_condition(&kept[0])), "unix");
+        }
+    }
+
+    #[test]
+    fn malformed_prefixes_do_not_expose_parameters_or_generic_bindings() {
+        for broken in [
+            quote!(bad + tokens = |x, hidden, z| x +),
+            quote!(bad + tokens = move |x, hidden, z| x +),
+            quote!(bad < A, hidden, Item = T > (value)),
+            quote!(bad<+, hidden, Item = T>(value)),
+        ] {
+            let attrs: Vec<Attribute> = vec![parse_quote!(#[cfg_attr(unix, #broken, good)])];
+            assert!(attrs.try_flattened_attributes().is_err());
+            let kept = attrs.flattened_attributes();
+            assert_eq!(kept.len(), 1, "{broken}");
+            assert!(kept[0].is_ident("good"));
         }
     }
 

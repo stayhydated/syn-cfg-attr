@@ -29,7 +29,7 @@ pub(super) fn parse_entry(input: ParseStream<'_>) -> Result<Meta> {
 
 /// Look for the matching `>` without validating the contents. Even a malformed
 /// generic list can contain identifiers that must not become sibling entries.
-fn skip_angle_group(input: ParseStream<'_>) -> Result<bool> {
+fn skip_angle_group(input: ParseStream<'_>, in_expression: bool) -> Result<bool> {
     let turbofish = input.parse::<Option<Token![::]>>()?.is_some();
     input.parse::<Token![<]>()?;
     let mut depth = 1usize;
@@ -45,6 +45,11 @@ fn skip_angle_group(input: ParseStream<'_>) -> Result<bool> {
                     depth -= 1;
                     if depth == 0 {
                         if input.is_empty() || input.peek(Token![,]) || input.peek(Token![::]) {
+                            return Ok(true);
+                        }
+                        // Before an entry's `=`, prefer a malformed generic
+                        // call like `bad<A, Item = T>(value)` over a comparison.
+                        if !in_expression && input.peek(syn::token::Paren) {
                             return Ok(true);
                         }
                         // In `x < y, good, n = 3 >= 1` the apparent closing
@@ -67,23 +72,36 @@ fn skip_angle_group(input: ParseStream<'_>) -> Result<bool> {
 
 /// Check the whole prefix with a stand-in body. This lets syn recognize a
 /// closure inside another expression without pairing unrelated bitwise pipes.
-fn skip_closure_inputs(input: ParseStream<'_>, prefix: &TokenStream) -> Result<()> {
+fn skip_closure_inputs(input: ParseStream<'_>, prefix: Option<&TokenStream>) -> Result<()> {
     input.parse::<Token![|]>()?;
     let mut params = TokenStream::new();
     while !input.peek(Token![|]) {
         params.extend([input.parse::<TokenTree>()?]);
     }
     input.parse::<Token![|]>()?;
-    syn::parse2::<Meta>(quote!(#prefix |#params| ()))?;
+    let closure = quote!(|#params| ());
+    if let Some(prefix) = prefix {
+        syn::parse2::<Meta>(quote!(#prefix #closure))?;
+    } else {
+        // A local introducer like `=` is enough even if the path was malformed.
+        syn::parse2::<syn::ExprClosure>(closure)?;
+    }
     Ok(())
+}
+
+pub(super) enum Chunk {
+    Guard,
+    InvalidEntry,
 }
 
 /// Take one raw guard or skip one malformed entry, including its separator.
 /// Delimited groups are single tokens. Also keep commas inside generic
 /// arguments and closure parameters when recovering from invalid metadata.
-pub(super) fn take_chunk(input: ParseStream<'_>) -> Result<TokenStream> {
+pub(super) fn take_chunk(input: ParseStream<'_>, kind: Chunk) -> Result<TokenStream> {
     let mut tokens = TokenStream::new();
     let mut after_literal = false;
+    let mut closure_start = false;
+    let mut in_expression = matches!(kind, Chunk::Guard);
     while !input.is_empty() {
         if input.peek(Token![,]) {
             input.parse::<Token![,]>()?;
@@ -96,9 +114,9 @@ pub(super) fn take_chunk(input: ParseStream<'_>) -> Result<TokenStream> {
         if angle || input.peek(Token![|]) {
             let ahead = input.fork();
             let complete = if angle {
-                skip_angle_group(&ahead)?
+                skip_angle_group(&ahead, in_expression)?
             } else {
-                skip_closure_inputs(&ahead, &tokens).is_ok()
+                skip_closure_inputs(&ahead, (!closure_start).then_some(&tokens)).is_ok()
             };
             if complete {
                 // Copy the original tokens, including punctuation spacing.
@@ -106,9 +124,13 @@ pub(super) fn take_chunk(input: ParseStream<'_>) -> Result<TokenStream> {
                     tokens.extend([input.parse::<TokenTree>()?]);
                 }
                 after_literal = false;
+                closure_start = !angle;
                 continue;
             }
         }
+        let equals = input.peek(Token![=]);
+        in_expression |= equals;
+        closure_start = equals || input.peek(Token![move]) || input.peek(Token![async]);
         let token = input.parse::<TokenTree>()?;
         after_literal = matches!(token, TokenTree::Literal(_));
         tokens.extend([token]);
@@ -126,7 +148,7 @@ mod tests {
         let parser = |input: ParseStream<'_>| {
             let mut chunks = Vec::new();
             while !input.is_empty() {
-                chunks.push(take_chunk(input)?);
+                chunks.push(take_chunk(input, Chunk::Guard)?);
             }
             Ok(chunks)
         };
