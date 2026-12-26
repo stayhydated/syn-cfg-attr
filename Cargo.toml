@@ -35,7 +35,7 @@ version.workspace = true
 workspace = true
 
 [dependencies]
-proc-macro2 = "1.0.109"
+proc-macro2 = "1.0.112"
 quote = "1.0.47"
 syn = { features = [ "full", "extra-traits" ], version = "3.0.10" }
 
