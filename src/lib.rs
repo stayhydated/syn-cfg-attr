@@ -295,6 +295,7 @@ pub trait AttributeHelpers {
     /// This recursively processes nested `cfg_attr` and returns both direct attributes
     /// and attributes found inside `cfg_attr`, wrapped in [`ExpandedAttr`].
     /// Best-effort expansion skips nested entries that cannot be parsed as [`Meta`].
+    /// In `cfg_attr(unix, bad = x <, good, n = 3 >= 1)` it keeps both `good` and `n`.
     /// For example, `cfg_attr(unix, bad = |x, y, z| x +, good)` yields only `good`.
     /// Use [`try_flattened_attributes`](Self::try_flattened_attributes) to report them.
     fn flattened_attributes(&self) -> Vec<ExpandedAttr>;
@@ -617,6 +618,37 @@ mod tests {
                 .iter()
                 .all(|entry| compact_tokens(nested_condition(entry)) == "unix")
         );
+    }
+
+    #[test]
+    fn comparison_recovery_preserves_complete_name_value_siblings() {
+        for value in [quote!(3 >= 1), quote!(high > (low + 1)), quote!(bits >> 2)] {
+            let direct: Attribute = parse_quote!(#[number = #value]);
+            let invalid_guard: Vec<Attribute> = vec![parse_quote!(
+                #[cfg_attr(x < y, good, number = #value, last)]
+            )];
+            let invalid_entry: Vec<Attribute> = vec![parse_quote!(
+                #[cfg_attr(unix, bad = x <, good, number = #value, last)]
+            )];
+
+            assert!(invalid_entry.try_find_attribute("good").is_err());
+            for (expanded, guard) in [
+                (invalid_guard.try_flattened_attributes().unwrap(), "x<y"),
+                (invalid_guard.flattened_attributes(), "x<y"),
+                (invalid_entry.flattened_attributes(), "unix"),
+            ] {
+                assert_eq!(expanded.len(), 3, "{value}");
+                assert!(expanded[0].is_ident("good"));
+                let ExpandedAttr::Nested { attr, .. } = &expanded[1] else {
+                    panic!("expected a nested number");
+                };
+                assert_eq!(attr, &direct.meta);
+                assert!(expanded[2].is_ident("last"));
+                for entry in expanded {
+                    assert_eq!(compact_tokens(nested_condition(&entry)), guard);
+                }
+            }
+        }
     }
 
     #[test]

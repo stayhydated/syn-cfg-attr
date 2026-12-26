@@ -30,19 +30,31 @@ pub(super) fn parse_entry(input: ParseStream<'_>) -> Result<Meta> {
 /// Look for the matching `>` without validating the contents. Even a malformed
 /// generic list can contain identifiers that must not become sibling entries.
 fn skip_angle_group(input: ParseStream<'_>) -> Result<bool> {
+    let turbofish = input.parse::<Option<Token![::]>>()?.is_some();
     input.parse::<Token![<]>()?;
     let mut depth = 1usize;
+    let mut sibling = None;
     while !input.is_empty() {
         if input.peek(Token![->]) {
             input.parse::<Token![->]>()?;
         } else if let TokenTree::Punct(punct) = input.parse::<TokenTree>()? {
             match punct.as_char() {
                 '<' => depth += 1,
+                ',' if depth == 1 && !turbofish => sibling = Some(input.fork()),
                 '>' => {
                     depth -= 1;
                     if depth == 0 {
-                        // In `x < y, good, n = 3 > 1` the right operand
-                        // belongs to a later comparison, not a generic list.
+                        if input.is_empty() || input.peek(Token![,]) || input.peek(Token![::]) {
+                            return Ok(true);
+                        }
+                        // In `x < y, good, n = 3 >= 1` the apparent closing
+                        // bracket belongs to a complete name-value sibling.
+                        if let Some(entry) = sibling
+                            && matches!(parse_entry(&entry), Ok(Meta::NameValue(_)))
+                            && entry.cursor() > input.cursor()
+                        {
+                            return Ok(false);
+                        }
                         return Ok(!input.peek(syn::Lit) && !input.peek(syn::Ident));
                     }
                 },
@@ -87,7 +99,8 @@ pub(super) fn take_chunk(input: ParseStream<'_>) -> Result<TokenStream> {
         }
         // A literal cannot take type arguments. In `1 < 2, other = 3 > 4`
         // the intervening tokens would also parse as generic arguments.
-        let angle = !after_literal && input.peek(Token![<]);
+        let angle = (!after_literal && input.peek(Token![<]))
+            || (input.peek(Token![::]) && input.peek3(Token![<]));
         if angle || (closure_start && input.peek(Token![|])) {
             let ahead = input.fork();
             let complete = if angle {
@@ -270,6 +283,20 @@ mod tests {
             chunks,
             ["x < y", "good", "n = high > low", "Type < A , B >", "last"]
         );
+    }
+
+    #[test]
+    fn recovery_keeps_generic_bindings_inside_their_group() {
+        for input in [
+            quote!(bad<+, hidden, Item = T>, keep),
+            quote!(bad::<A, hidden, Item = T>(), keep),
+            quote!(bad = f::<A, hidden, Item = T>() +, keep),
+            quote!(bad = Type<A, hidden, Item = T>::VALUE +, keep),
+        ] {
+            let chunks = split(input).collect::<Vec<_>>();
+            assert_eq!(chunks.len(), 2, "{chunks:?}");
+            assert_eq!(chunks[1].to_string(), "keep");
+        }
     }
 
     #[test]

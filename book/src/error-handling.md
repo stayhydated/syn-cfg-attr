@@ -29,7 +29,7 @@ the other parseable entries:
 # use syn::{Attribute, parse_quote};
 # use syn_cfg_attr::AttributeHelpers;
 let attrs: Vec<Attribute> = vec![parse_quote!(
-    #[cfg_attr(feature = "broken", bad = x <, serde(default), number = 3 > 1)]
+    #[cfg_attr(feature = "broken", bad = x <, serde(default), number = 3 >= 1)]
 )];
 let kept = attrs.flattened_attributes();
 assert_eq!(kept.len(), 2);
