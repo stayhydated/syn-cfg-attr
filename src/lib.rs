@@ -296,8 +296,9 @@ pub trait AttributeHelpers {
     /// and attributes found inside `cfg_attr`, wrapped in [`ExpandedAttr`].
     /// Best-effort expansion skips nested entries that cannot be parsed as [`Meta`].
     /// In `cfg_attr(unix, bad = x <, good, n = 3 >= 1)` it keeps both `good` and `n`.
-    /// For example, `cfg_attr(unix, bad = |x, y, z| x +, good)` yields only `good`.
-    /// Use [`try_flattened_attributes`](Self::try_flattened_attributes) to report them.
+    /// A broken closure body in `cfg_attr(unix, bad = || |x, y, z| x +, good)`
+    /// yields only `good`, even when a parameter looks like an attribute.
+    /// Use [`try_flattened_attributes`](Self::try_flattened_attributes) to report malformed entries.
     fn flattened_attributes(&self) -> Vec<ExpandedAttr>;
 
     /// Flattens all attributes and reports nested entries that cannot be parsed.
@@ -663,6 +664,34 @@ mod tests {
         assert!(expanded[0].is_ident("good"));
         assert!(expanded[1].is_ident("last"));
         assert!(attrs.find_attribute("y").is_empty());
+    }
+
+    #[test]
+    fn malformed_nested_closures_do_not_create_attributes_from_parameters() {
+        for prefix in [
+            quote!(||),
+            quote!(|outer|),
+            quote!(return),
+            quote!(break 'label),
+            quote!(yield),
+            quote!(const),
+            quote!(for<'a>),
+            quote!(!),
+        ] {
+            let direct: Attribute = parse_quote!(#[good = #prefix |x, hidden, z| x]);
+            let attrs: Vec<Attribute> = vec![parse_quote!(
+                #[cfg_attr(unix, bad = #prefix |x, hidden, z| x +, good = #prefix |x, hidden, z| x)]
+            )];
+            assert!(attrs.try_find_attribute("good").is_err());
+            assert!(attrs.find_attribute("hidden").is_empty(), "{prefix}");
+            let kept = attrs.flattened_attributes();
+            assert_eq!(kept.len(), 1, "{prefix}");
+            let ExpandedAttr::Nested { attr, .. } = &kept[0] else {
+                panic!("expected a nested closure");
+            };
+            assert_eq!(attr, &direct.meta);
+            assert_eq!(compact_tokens(nested_condition(&kept[0])), "unix");
+        }
     }
 
     #[test]

@@ -38,8 +38,12 @@ assert!(kept[1].is_ident("number"));
 ```
 
 The incomplete comparison `bad = x <` is skipped. Both remaining attributes
-keep their original guard. A malformed guard such as `x < y` is a separate
-case. Both expansion modes preserve it for `parse_condition()` to diagnose.
+keep their original guard. The same two attributes remain if you replace the
+broken comparison with `bad = || |x, y, z| x +`. The parameter `y` belongs to
+the inner closure and never appears in the results.
+
+Both expansion modes preserve malformed guards such as `x < y` for
+`parse_condition()` to diagnose.
 
 ## Handle later parsing errors
 

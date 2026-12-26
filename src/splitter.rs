@@ -1,5 +1,5 @@
 use proc_macro2::{TokenStream, TokenTree};
-use quote::ToTokens as _;
+use quote::{ToTokens as _, quote};
 use syn::{
     Expr, Meta, Result, Token, UnOp,
     parse::{ParseStream, discouraged::Speculative as _},
@@ -65,23 +65,16 @@ fn skip_angle_group(input: ParseStream<'_>) -> Result<bool> {
     Ok(false)
 }
 
-/// Only consume a complete closure parameter list. The body may be the
-/// reason syn rejected this entry, so parse the patterns independently.
-fn skip_closure_inputs(input: ParseStream<'_>) -> Result<()> {
+/// Check the whole prefix with a stand-in body. This lets syn recognize a
+/// closure inside another expression without pairing unrelated bitwise pipes.
+fn skip_closure_inputs(input: ParseStream<'_>, prefix: &TokenStream) -> Result<()> {
     input.parse::<Token![|]>()?;
+    let mut params = TokenStream::new();
     while !input.peek(Token![|]) {
-        input.call(syn::Attribute::parse_outer)?;
-        input.call(syn::Pat::parse_single)?;
-        if input.peek(Token![:]) {
-            input.parse::<Token![:]>()?;
-            input.parse::<syn::Type>()?;
-        }
-        if !input.peek(Token![,]) {
-            break;
-        }
-        input.parse::<Token![,]>()?;
+        params.extend([input.parse::<TokenTree>()?]);
     }
     input.parse::<Token![|]>()?;
+    syn::parse2::<Meta>(quote!(#prefix |#params| ()))?;
     Ok(())
 }
 
@@ -91,7 +84,6 @@ fn skip_closure_inputs(input: ParseStream<'_>) -> Result<()> {
 pub(super) fn take_chunk(input: ParseStream<'_>) -> Result<TokenStream> {
     let mut tokens = TokenStream::new();
     let mut after_literal = false;
-    let mut closure_start = false;
     while !input.is_empty() {
         if input.peek(Token![,]) {
             input.parse::<Token![,]>()?;
@@ -101,24 +93,22 @@ pub(super) fn take_chunk(input: ParseStream<'_>) -> Result<TokenStream> {
         // the intervening tokens would also parse as generic arguments.
         let angle = (!after_literal && input.peek(Token![<]))
             || (input.peek(Token![::]) && input.peek3(Token![<]));
-        if angle || (closure_start && input.peek(Token![|])) {
+        if angle || input.peek(Token![|]) {
             let ahead = input.fork();
             let complete = if angle {
                 skip_angle_group(&ahead)?
             } else {
-                skip_closure_inputs(&ahead).is_ok()
+                skip_closure_inputs(&ahead, &tokens).is_ok()
             };
             if complete {
                 // Copy the original tokens, including punctuation spacing.
                 while input.cursor() != ahead.cursor() {
                     tokens.extend([input.parse::<TokenTree>()?]);
                 }
-                closure_start = false;
+                after_literal = false;
                 continue;
             }
         }
-        closure_start =
-            input.peek(Token![=]) || input.peek(Token![move]) || input.peek(Token![async]);
         let token = input.parse::<TokenTree>()?;
         after_literal = matches!(token, TokenTree::Literal(_));
         tokens.extend([token]);
@@ -130,7 +120,6 @@ pub(super) fn take_chunk(input: ParseStream<'_>) -> Result<TokenStream> {
 mod tests {
     use super::*;
     use proptest::prelude::*;
-    use quote::quote;
 
     fn split(tokens: TokenStream) -> std::vec::IntoIter<TokenStream> {
         use syn::parse::Parser as _;
@@ -307,6 +296,14 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(chunks.len(), 4);
         assert_eq!(&chunks[1..], ["keep", "other = | x", "last"]);
+    }
+
+    #[test]
+    fn recovery_does_not_pair_bitwise_operators_across_siblings() {
+        let chunks = split(quote!(bad = a | b, keep, c | d, last))
+            .map(|tokens| tokens.to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(chunks, ["bad = a | b", "keep", "c | d", "last"]);
     }
 
     #[test]

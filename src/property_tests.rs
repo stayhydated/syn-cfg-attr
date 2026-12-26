@@ -217,6 +217,7 @@ proptest! {
         malformed in prop::sample::select(vec![
             "broken + tokens", "bad = 1 <", "bad<fn() -> A, B, C>", "bad<+, hidden, C>",
             "bad = |x, hidden, z| x +", "bad = async move |#[cfg(a)] x, hidden, z| x +",
+            "bad = || |x, hidden, z| x +",
         ]),
     ) {
         let mut entries = vec!["left(1)", "middle(2)", "right(3)"];
