@@ -13,9 +13,9 @@ version = "0.5.0"
 anyhow = "1.0.105"
 clap = "4.6.10"
 dioxus = { default-features = false, version = "=0.7.10" }
-stayhydated-dioxus = { git = "https://github.com/stayhydated/shared", rev = "f94ac78b7843eaae42ea823d28c171a4b17782fd" }
-stayhydated-site = { git = "https://github.com/stayhydated/shared", rev = "f94ac78b7843eaae42ea823d28c171a4b17782fd" }
-stayhydated-xtask = { git = "https://github.com/stayhydated/shared", rev = "f94ac78b7843eaae42ea823d28c171a4b17782fd" }
+stayhydated-dioxus = { git = "https://github.com/stayhydated/shared", rev = "aead5fe52be9e4a20e5dae15a59a8de727258df9" }
+stayhydated-site = { git = "https://github.com/stayhydated/shared", rev = "aead5fe52be9e4a20e5dae15a59a8de727258df9" }
+stayhydated-xtask = { git = "https://github.com/stayhydated/shared", rev = "aead5fe52be9e4a20e5dae15a59a8de727258df9" }
 web = { path = "web" }
 
 [package]
