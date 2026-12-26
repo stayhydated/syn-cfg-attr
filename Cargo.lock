@@ -259,18 +259,18 @@ dependencies = [
 
 [[package]]
 name = "bon"
-version = "3.10.3"
+version = "3.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a05442cd7005532d0cfedec676b5b9333d2b4c7c3afabe2b1a9ce2742fbe2ee6"
+checksum = "7ed3b5bb051fa6dea4d3c76a53381fc77e0db320d30da832cdd1d5c1257b2206"
 dependencies = [
  "bon-macros",
 ]
 
 [[package]]
 name = "bon-macros"
-version = "3.10.3"
+version = "3.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "93833e97ac7c46ba97045afcf247238c27057538fcf2f06344662ddd5f567be6"
+checksum = "7b8a07831e6b0d9038b116b052b6534bfb96d7a2363c77dcb3a141368bec7b42"
 dependencies = [
  "darling 0.24.1",
  "ident_case",
@@ -2182,12 +2182,13 @@ dependencies = [
 
 [[package]]
 name = "js-sys"
-version = "0.3.107"
+version = "0.3.108"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8dc09d2154098bbf4ef54eab6b117a3c24cbbffe94046b16ee6d6d4510584d3a"
+checksum = "33915f1f0a132c7128a9498205a2a52446ad796544e3e3b95dda059c48b7a849"
 dependencies = [
  "cfg-if",
  "futures-util",
+ "tokio",
  "wasm-bindgen",
 ]
 
@@ -3040,9 +3041,9 @@ dependencies = [
 
 [[package]]
 name = "proc-macro2"
-version = "1.0.107"
+version = "1.0.109"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
+checksum = "34611df00ec4384840ce3db3961b9140195898b223594a99760834a95c39a2b0"
 dependencies = [
  "unicode-ident",
 ]
@@ -3127,9 +3128,9 @@ checksum = "007d8adb5ddab6f8e3f491ac63566a7d5002cc7ed73901f72057943fa71ae1ae"
 
 [[package]]
 name = "quick-xml"
-version = "0.42.0"
+version = "0.43.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "41b1177fdf999d2321d3fb46ff47159d9c1fb9ad66a4879f8c50a0b504615e9b"
+checksum = "d2163a4eb88ec81db00536d33b0a98bc395555c95c6df9da1e5e12b9733b40d7"
 dependencies = [
  "memchr",
 ]
@@ -3750,7 +3751,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 [[package]]
 name = "stayhydated-dioxus"
 version = "0.3.0"
-source = "git+https://github.com/stayhydated/shared?rev=2792a80ed176a7d4e0736d41f775b745b25a1ecb#2792a80ed176a7d4e0736d41f775b745b25a1ecb"
+source = "git+https://github.com/stayhydated/shared?rev=aead5fe52be9e4a20e5dae15a59a8de727258df9#aead5fe52be9e4a20e5dae15a59a8de727258df9"
 dependencies = [
  "bon",
  "dioxus",
@@ -3764,7 +3765,7 @@ dependencies = [
 [[package]]
 name = "stayhydated-dioxus-core"
 version = "0.3.0"
-source = "git+https://github.com/stayhydated/shared?rev=2792a80ed176a7d4e0736d41f775b745b25a1ecb#2792a80ed176a7d4e0736d41f775b745b25a1ecb"
+source = "git+https://github.com/stayhydated/shared?rev=aead5fe52be9e4a20e5dae15a59a8de727258df9#aead5fe52be9e4a20e5dae15a59a8de727258df9"
 dependencies = [
  "bytemuck",
  "derive_more",
@@ -3781,7 +3782,7 @@ dependencies = [
 [[package]]
 name = "stayhydated-site"
 version = "0.3.0"
-source = "git+https://github.com/stayhydated/shared?rev=2792a80ed176a7d4e0736d41f775b745b25a1ecb#2792a80ed176a7d4e0736d41f775b745b25a1ecb"
+source = "git+https://github.com/stayhydated/shared?rev=aead5fe52be9e4a20e5dae15a59a8de727258df9#aead5fe52be9e4a20e5dae15a59a8de727258df9"
 dependencies = [
  "dioxus",
  "stayhydated-site-data",
@@ -3790,7 +3791,7 @@ dependencies = [
 [[package]]
 name = "stayhydated-site-data"
 version = "0.3.0"
-source = "git+https://github.com/stayhydated/shared?rev=2792a80ed176a7d4e0736d41f775b745b25a1ecb#2792a80ed176a7d4e0736d41f775b745b25a1ecb"
+source = "git+https://github.com/stayhydated/shared?rev=aead5fe52be9e4a20e5dae15a59a8de727258df9#aead5fe52be9e4a20e5dae15a59a8de727258df9"
 dependencies = [
  "derive_more",
  "dioxus",
@@ -3800,7 +3801,7 @@ dependencies = [
 [[package]]
 name = "stayhydated-xtask"
 version = "0.3.0"
-source = "git+https://github.com/stayhydated/shared?rev=2792a80ed176a7d4e0736d41f775b745b25a1ecb#2792a80ed176a7d4e0736d41f775b745b25a1ecb"
+source = "git+https://github.com/stayhydated/shared?rev=aead5fe52be9e4a20e5dae15a59a8de727258df9#aead5fe52be9e4a20e5dae15a59a8de727258df9"
 dependencies = [
  "anyhow",
  "bon",
@@ -4486,9 +4487,9 @@ dependencies = [
 
 [[package]]
 name = "wasm-bindgen"
-version = "0.2.130"
+version = "0.2.131"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a0181c14ddd6c7b8b0b0132a5f1ea2f32be0d893cd3ea97b6e3b28886b8a3d1c"
+checksum = "18e5f814917065b8ddd19846d13f505774b4a5467eecb0bbe8d4b09212855868"
 dependencies = [
  "cfg-if",
  "rustversion",
@@ -4498,20 +4499,19 @@ dependencies = [
 
 [[package]]
 name = "wasm-bindgen-futures"
-version = "0.4.80"
+version = "0.4.81"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5e14e0327cb5368ad60ccb22d04a9827a693c95a926d8d125e9fa39e0baec501"
+checksum = "251b574f4957d9436b8af2536b4a26570593b4d752187881b07d9e231d5e608c"
 dependencies = [
  "js-sys",
- "tokio",
  "wasm-bindgen",
 ]
 
 [[package]]
 name = "wasm-bindgen-macro"
-version = "0.2.130"
+version = "0.2.131"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6e931a02a39abdbf66966fc35902b5ed58344750a70885bed4ebb3d8eaf28ed9"
+checksum = "d872aa2e0562d356030319721e531a8ed7d9a5993665fdbec34164f39b91b1a8"
 dependencies = [
  "quote",
  "wasm-bindgen-macro-support",
@@ -4519,9 +4519,9 @@ dependencies = [
 
 [[package]]
 name = "wasm-bindgen-macro-support"
-version = "0.2.130"
+version = "0.2.131"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2ca4b54280e455bd831e33a6b8e734baf432fe63fbc35c42ac14ce67a043a53a"
+checksum = "7ee02243e690d838d8614750216a99a50c90d06273916bfe0fc863c708b95fe1"
 dependencies = [
  "bumpalo",
  "proc-macro2",
@@ -4532,9 +4532,9 @@ dependencies = [
 
 [[package]]
 name = "wasm-bindgen-shared"
-version = "0.2.130"
+version = "0.2.131"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3b1f9c3798725016c6ee5f2f57869ec0831e8bbc0ab0310a86e787e97f41389e"
+checksum = "dade1fafdb9d96e4fe7a4797eab844745770c213fed7782d44f9315167bc87b4"
 dependencies = [
  "unicode-ident",
 ]
@@ -4575,9 +4575,9 @@ dependencies = [
 
 [[package]]
 name = "web-sys"
-version = "0.3.107"
+version = "0.3.108"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d7d179596ff5ec0f6de4db64d54011bde6289cc49603d3a6e4ce3f329207ab88"
+checksum = "9c9d4be7b2cd23cc3846041f92aad9858065ac34a8c384770c82e5f6a5a2f937"
 dependencies = [
  "js-sys",
  "wasm-bindgen",

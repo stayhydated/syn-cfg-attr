@@ -11,8 +11,8 @@ description: >
 
 Locate the consumer's attribute vector or slice and import
 `syn_cfg_attr::AttributeHelpers`. `syn-cfg-attr` uses `syn` 3 and requires
-Rust 1.100.0. Check the consumer's versions before changing an integration; its
-attribute types must come from the same major `syn` version.
+Rust 1.101.0 or newer. Check the consumer's versions before changing an
+integration. Its attribute types must come from the same major `syn` version.
 
 ## Choose expansion behavior
 

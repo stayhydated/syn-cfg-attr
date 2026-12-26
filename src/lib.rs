@@ -580,50 +580,16 @@ mod tests {
     }
 
     #[test]
-    fn recovery_keeps_comparison_siblings_after_an_invalid_guard() {
-        let attrs: Vec<Attribute> = vec![parse_quote!(
-            #[cfg_attr(x < y, good, number = 3 > 1, last)]
-        )];
-        for expanded in [
-            attrs.try_flattened_attributes().unwrap(),
-            attrs.flattened_attributes(),
-        ] {
-            assert_eq!(expanded.len(), 3);
-            assert!(expanded[0].is_ident("good"));
-            assert!(expanded[2].is_ident("last"));
-            let ExpandedAttr::Nested { attr, .. } = &expanded[1] else {
-                panic!("expected a nested comparison");
-            };
-            assert_eq!(attr, &parse_quote!(number = 3 > 1));
-            for attr in expanded {
-                assert_eq!(compact_tokens(nested_condition(&attr)), "x<y");
-                assert!(attr.parse_condition().is_err());
-            }
-        }
-    }
-
-    #[test]
-    fn recovery_keeps_comparison_siblings_after_a_missing_operand() {
-        let attrs: Vec<Attribute> = vec![parse_quote!(
-            #[cfg_attr(unix, bad = x <, good, number = 3 > 1, last)]
-        )];
-        assert!(attrs.try_flattened_attributes().is_err());
-        assert!(attrs.try_find_attribute("good").is_err());
-        let expanded = attrs.flattened_attributes();
-        assert_eq!(expanded.len(), 3);
-        assert!(expanded[0].is_ident("good"));
-        assert!(expanded[1].is_ident("number"));
-        assert!(expanded[2].is_ident("last"));
-        assert!(
-            expanded
-                .iter()
-                .all(|entry| compact_tokens(nested_condition(entry)) == "unix")
-        );
-    }
-
-    #[test]
     fn comparison_recovery_preserves_complete_name_value_siblings() {
-        for value in [quote!(3 >= 1), quote!(high > (low + 1)), quote!(bits >> 2)] {
+        for value in [
+            quote!(3 > 1),
+            quote!(3 >= 1),
+            quote!(3 > -1),
+            quote!(3 > (limit + 1)),
+            quote!(3 >> 1),
+            quote!(high > (low + 1)),
+            quote!(bits >> 2),
+        ] {
             let direct: Attribute = parse_quote!(#[number = #value]);
             let invalid_guard: Vec<Attribute> = vec![parse_quote!(
                 #[cfg_attr(x < y, good, number = #value, last)]
@@ -632,7 +598,9 @@ mod tests {
                 #[cfg_attr(unix, bad = x <, good, number = #value, last)]
             )];
 
+            assert!(invalid_entry.try_flattened_attributes().is_err());
             assert!(invalid_entry.try_find_attribute("good").is_err());
+            assert_eq!(invalid_entry.find_attribute("good").len(), 1);
             for (expanded, guard) in [
                 (invalid_guard.try_flattened_attributes().unwrap(), "x<y"),
                 (invalid_guard.flattened_attributes(), "x<y"),
@@ -647,6 +615,9 @@ mod tests {
                 assert!(expanded[2].is_ident("last"));
                 for entry in expanded {
                     assert_eq!(compact_tokens(nested_condition(&entry)), guard);
+                    if guard == "x<y" {
+                        assert!(entry.parse_condition().is_err());
+                    }
                 }
             }
         }

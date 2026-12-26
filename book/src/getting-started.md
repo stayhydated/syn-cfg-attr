@@ -5,7 +5,7 @@ This walkthrough finds `serde` attributes written directly or inside
 
 ## Prerequisites
 
-- Rust 1.100.0 or newer.
+- Rust 1.101.0 or newer.
 - `syn` 3, which supplies the attribute types used by `syn-cfg-attr`.
 - A parser, procedural macro, or code generator that collects attributes in a
   `Vec<syn::Attribute>`.

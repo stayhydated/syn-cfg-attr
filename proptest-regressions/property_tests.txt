@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 10e2d21761be97a390d900f613f9b2a09bc7a4234d036fc19e75c33a283c7496 # shrinks to guard = Option(0), index = 0, recursive = false, malformed = "bad<A, hidden, C>=value"

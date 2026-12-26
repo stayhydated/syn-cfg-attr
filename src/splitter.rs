@@ -297,6 +297,23 @@ mod tests {
     }
 
     #[test]
+    fn recovery_does_not_close_generics_with_an_operator() {
+        let chunks = split(quote!(bad = x <, keep, n = a >> 1, Type<A, Vec<B>>, last))
+            .map(|tokens| tokens.to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            chunks,
+            [
+                "bad = x <",
+                "keep",
+                "n = a >> 1",
+                "Type < A , Vec < B >>",
+                "last"
+            ]
+        );
+    }
+
+    #[test]
     fn recovery_keeps_generic_bindings_inside_their_group() {
         for input in [
             quote!(bad<+, hidden, Item = T>, keep),
