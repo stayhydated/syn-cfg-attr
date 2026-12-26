@@ -6,16 +6,16 @@ resolver = "3"
 [workspace.package]
 edition = "2024"
 license = "MIT OR Apache-2.0"
-rust-version = "1.100.0"
+rust-version = "1.101.0"
 version = "0.5.0"
 
 [workspace.dependencies]
 anyhow = "1.0.105"
 clap = "4.6.10"
 dioxus = { default-features = false, version = "=0.7.10" }
-stayhydated-dioxus = { git = "https://github.com/stayhydated/shared", rev = "2792a80ed176a7d4e0736d41f775b745b25a1ecb" }
-stayhydated-site = { git = "https://github.com/stayhydated/shared", rev = "2792a80ed176a7d4e0736d41f775b745b25a1ecb" }
-stayhydated-xtask = { git = "https://github.com/stayhydated/shared", rev = "2792a80ed176a7d4e0736d41f775b745b25a1ecb" }
+stayhydated-dioxus = { git = "https://github.com/stayhydated/shared", rev = "5b1e81b2cc93ab70a7ad861992d6c71b8cb7fb99" }
+stayhydated-site = { git = "https://github.com/stayhydated/shared", rev = "5b1e81b2cc93ab70a7ad861992d6c71b8cb7fb99" }
+stayhydated-xtask = { git = "https://github.com/stayhydated/shared", rev = "5b1e81b2cc93ab70a7ad861992d6c71b8cb7fb99" }
 web = { path = "web" }
 
 [package]
@@ -28,14 +28,14 @@ license = "MIT OR Apache-2.0"
 publish = true
 readme = "README.md"
 repository = "https://github.com/stayhydated/syn-cfg-attr"
-rust-version = "1.100.0"
+rust-version.workspace = true
 version.workspace = true
 
 [lints]
 workspace = true
 
 [dependencies]
-proc-macro2 = "1.0.107"
+proc-macro2 = "1.0.108"
 quote = "1.0.47"
 syn = { features = [ "full", "extra-traits" ], version = "3.0.10" }
 
@@ -81,3 +81,4 @@ opt-level = 3
 codegen-units = 1
 lto = "thin"
 opt-level = 3
+trim-paths = "object"

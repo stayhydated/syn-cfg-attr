@@ -216,6 +216,7 @@ proptest! {
         recursive in any::<bool>(),
         malformed in prop::sample::select(vec![
             "broken + tokens", "bad = 1 <", "bad<fn() -> A, B, C>", "bad<+, hidden, C>",
+            "bad<A, hidden, C>=value", "bad = build::<A, hidden, C> -",
             "bad = |x, hidden, z| x +", "bad = async move |#[cfg(a)] x, hidden, z| x +",
             "bad = || |x, hidden, z| x +",
         ]),
