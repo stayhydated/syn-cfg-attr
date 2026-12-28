@@ -7,15 +7,15 @@ resolver = "3"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 rust-version = "1.101.0"
-version = "0.5.0"
+version = "0.6.0"
 
 [workspace.dependencies]
 anyhow = "1.0.105"
 clap = "4.6.10"
 dioxus = { default-features = false, version = "=0.7.10" }
-stayhydated-dioxus = { git = "https://github.com/stayhydated/shared", rev = "c6c3a95e8e377d498b86c7a19211dd9fa2512a9d" }
-stayhydated-site = { git = "https://github.com/stayhydated/shared", rev = "c6c3a95e8e377d498b86c7a19211dd9fa2512a9d" }
-stayhydated-xtask = { git = "https://github.com/stayhydated/shared", rev = "c6c3a95e8e377d498b86c7a19211dd9fa2512a9d" }
+stayhydated-dioxus = { git = "https://github.com/stayhydated/shared", rev = "57b5f675f5bea930e0583c14f6cb0c222d57c887" }
+stayhydated-site = { git = "https://github.com/stayhydated/shared", rev = "57b5f675f5bea930e0583c14f6cb0c222d57c887" }
+stayhydated-xtask = { git = "https://github.com/stayhydated/shared", rev = "57b5f675f5bea930e0583c14f6cb0c222d57c887" }
 web = { path = "web" }
 
 [package]
@@ -37,7 +37,7 @@ workspace = true
 [dependencies]
 proc-macro2 = "1.0.113"
 quote = "1.0.47"
-syn = { features = [ "full", "extra-traits" ], version = "3.0.11" }
+syn = { features = [ "full", "extra-traits" ], version = "3.0.12" }
 
 [dev-dependencies]
 proptest = { default-features = false, features = [ "std" ], version = "1.12.0" }
