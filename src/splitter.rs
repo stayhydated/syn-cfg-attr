@@ -1,7 +1,7 @@
 use proc_macro2::{TokenStream, TokenTree};
 use quote::{ToTokens as _, quote};
 use syn::{
-    Expr, Meta, Result, Token, UnOp,
+    Expr, ExprLit, Meta, Result, Token,
     parse::{ParseStream, discouraged::Speculative as _},
 };
 
@@ -13,14 +13,13 @@ pub(super) fn parse_entry(input: ParseStream<'_>) -> Result<Meta> {
     let mut meta = entry.parse::<Meta>()?;
     if !entry.is_empty() {
         entry.parse::<Token![,]>()?;
-        // syn recognizes a signed literal as Expr::Lit only at end of input.
-        // Give that entry the same boundary it would have in a direct attribute.
-        if let Meta::NameValue(pair) = &meta
-            && let Expr::Unary(unary) = &pair.value
-            && matches!(unary.op, UnOp::Neg(_))
-            && matches!(*unary.expr, Expr::Lit(_))
+        // syn only tries a literal in isolation at the end of an attribute.
+        // A comma can leave a sign or an invisible macro group around it.
+        if let Meta::NameValue(pair) = &mut meta
+            && matches!(pair.value, Expr::Unary(_) | Expr::Group(_))
+            && let Ok(literal) = syn::parse2::<ExprLit>(pair.value.to_token_stream())
         {
-            meta = syn::parse2(meta.into_token_stream())?;
+            pair.value = Expr::Lit(literal);
         }
     }
     input.advance_to(&entry);
@@ -32,19 +31,32 @@ pub(super) fn parse_entry(input: ParseStream<'_>) -> Result<Meta> {
 fn skip_angle_group(input: ParseStream<'_>, in_expression: bool) -> Result<bool> {
     let turbofish = input.parse::<Option<Token![::]>>()?.is_some();
     input.parse::<Token![<]>()?;
+    let missing_operand = in_expression && !turbofish && input.peek(Token![,]);
     let mut depth = 1usize;
-    let mut sibling = None;
+    let mut sibling_end = None;
     while !input.is_empty() {
         if input.peek(Token![->]) {
             input.parse::<Token![->]>()?;
         } else if let TokenTree::Punct(punct) = input.parse::<TokenTree>()? {
             match punct.as_char() {
                 '<' => depth += 1,
-                ',' if depth == 1 && !turbofish => sibling = Some(input.fork()),
+                ',' if depth == 1 && !turbofish => {
+                    // A comma inside closure parameters must not replace the
+                    // boundary of the enclosing name-value expression.
+                    let entry = input.fork();
+                    if matches!(parse_entry(&entry), Ok(Meta::NameValue(_))) {
+                        sibling_end = Some(entry.cursor());
+                    }
+                },
                 '>' => {
                     depth -= 1;
                     if depth == 0 {
-                        if input.is_empty() || input.peek(Token![,]) || input.peek(Token![::]) {
+                        // Prefer Type<A, Item = T>::VALUE, except when an
+                        // incomplete comparison precedes e.g. `n = x > ::LOW`.
+                        if input.is_empty()
+                            || input.peek(Token![,])
+                            || (!missing_operand && input.peek(Token![::]))
+                        {
                             return Ok(true);
                         }
                         // Before an entry's `=`, prefer a malformed generic
@@ -54,10 +66,7 @@ fn skip_angle_group(input: ParseStream<'_>, in_expression: bool) -> Result<bool>
                         }
                         // In `x < y, good, n = 3 >= 1` the apparent closing
                         // bracket belongs to a complete name-value sibling.
-                        if let Some(entry) = sibling
-                            && matches!(parse_entry(&entry), Ok(Meta::NameValue(_)))
-                            && entry.cursor() > input.cursor()
-                        {
+                        if sibling_end.is_some_and(|end| end > input.cursor()) {
                             return Ok(false);
                         }
                         return Ok(!input.peek(syn::Lit) && !input.peek(syn::Ident));
@@ -309,6 +318,31 @@ mod tests {
                 "n = a >> 1",
                 "Type < A , Vec < B >>",
                 "last"
+            ]
+        );
+    }
+
+    #[test]
+    fn recovery_keeps_closure_comparisons_in_their_own_entry() {
+        let chunks = split(quote!(x < y, keep, test = |a, b| a >= b, last))
+            .map(|tokens| tokens.to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(chunks, ["x < y", "keep", "test = | a , b | a >= b", "last"]);
+    }
+
+    #[test]
+    fn recovery_distinguishes_absolute_paths_from_associated_items() {
+        let chunks = split(quote!(x <, keep, n = high > ::LOW, Type<A, Item = T>::VALUE, last))
+            .map(|tokens| tokens.to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            chunks,
+            [
+                "x <",
+                "keep",
+                "n = high > :: LOW",
+                "Type < A , Item = T > :: VALUE",
+                "last",
             ]
         );
     }

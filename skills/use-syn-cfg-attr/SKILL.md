@@ -62,6 +62,9 @@ Match `ExpandedAttr` when the consumer needs the direct `Attribute`, nested
 the immediate nested wrapper rather than the outer source attribute; use the
 combined `condition` for the complete guard.
 
+For name-value metadata, match signed and macro-forwarded literals as
+`syn::Expr::Lit` in both direct and nested entries, even before a comma.
+
 ## Preserve or evaluate conditions
 
 Prefer the raw condition when forwarding syntax or attaching a later guard:
@@ -109,10 +112,10 @@ parse as `syn::Meta`. It preserves condition tokens for later parsing and treats
 an empty `cfg_attr()` list as producing no entries. A missing inner guard in
 `cfg_attr(unix, cfg_attr(, foo))` still fails `parse_condition()`. Apply any
 additional consumer syntax requirements separately. Best-effort recovery can
-retain later siblings such as `n = 3 >= 1` after an incomplete comparison or
-closure body. Parameters of a nested closure such as `|| |x, y, z| x +` stay
-inside the skipped entry. A successful match does not establish that the entire
-input is valid.
+retain later siblings such as `test = |a, b| a >= b` after an incomplete
+comparison or closure body. Parameters of a nested closure such as
+`|| |x, y, z| x +` stay inside the skipped entry. A successful match does
+not establish that the entire input is valid.
 
 Propagate `syn::Error` from expansion, `parse_args`, and `parse_condition`
 through the consumer's existing diagnostic path.
