@@ -50,8 +50,9 @@
 //!   caller-provided `cfg` option state.
 //! - Fallible helpers report nested entries that cannot be parsed as
 //!   [`syn::Meta`]. Name-value entries use the same expression grammar as
-//!   direct attributes, including comparisons and closures. Signed literals and
-//!   literals forwarded by macros retain their [`syn::Expr::Lit`] form before a comma.
+//!   direct attributes, including comparisons and closures. A following comma
+//!   preserves the direct [`syn::Meta`] representation of signed literals and
+//!   macro fragments, including invisible [`syn::Expr::Group`] delimiters.
 //! - [`ExpandedAttr::parse_args`] mirrors `syn` list-style attribute parsing for
 //!   both direct and nested attributes.
 
@@ -295,7 +296,7 @@ pub trait AttributeHelpers {
     /// This recursively processes nested `cfg_attr` and returns both direct attributes
     /// and attributes found inside `cfg_attr`, wrapped in [`ExpandedAttr`].
     /// Best-effort expansion skips nested entries that cannot be parsed as [`Meta`].
-    /// In `cfg_attr(unix, bad = x <, good, test = |a, b| a >= b)` it keeps both
+    /// In `cfg_attr(unix, bad = x <, good, test = |a, b| a > ::LOW)` it keeps both
     /// `good` and the complete `test` closure.
     /// A broken closure body in `cfg_attr(unix, bad = || |x, y, z| x +, good)`
     /// yields only `good`, even when a parameter looks like an attribute.
@@ -592,6 +593,7 @@ mod tests {
             quote!(bits >> 2),
             quote!(|left, right| left >= right),
             quote!(|left, right| left > (right + 1)),
+            quote!(|left, right| left > ::LOW),
             quote!(|value, shift| value >> shift),
         ] {
             let direct: Attribute = parse_quote!(#[number = #value]);
@@ -707,6 +709,8 @@ mod tests {
         let string = Group::new(Delimiter::None, quote!("forwarded"));
         let negative = Group::new(Delimiter::None, quote!(-1));
         let expression = Group::new(Delimiter::None, quote!(1 + 2));
+        let empty = Group::new(Delimiter::None, TokenStream::new());
+        let forwarded = Group::new(Delimiter::None, quote!(#number #empty));
         for value in [
             quote!(-1),
             quote!(-1.25f64),
@@ -718,6 +722,9 @@ mod tests {
             quote!(#negative),
             quote!(#expression),
             quote!(#number + 1),
+            quote!(#number #empty),
+            quote!(-1 #empty),
+            quote!(#forwarded),
         ] {
             let direct: Attribute = parse_quote!(#[n = #value]);
             let attrs: Vec<Attribute> = vec![

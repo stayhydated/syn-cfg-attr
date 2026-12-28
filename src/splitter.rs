@@ -1,9 +1,22 @@
-use proc_macro2::{TokenStream, TokenTree};
-use quote::{ToTokens as _, quote};
+use proc_macro2::{Delimiter, TokenStream, TokenTree};
+use quote::quote;
 use syn::{
-    Expr, ExprLit, Meta, Result, Token,
+    Expr, Meta, Result, Token,
+    buffer::Cursor,
     parse::{ParseStream, discouraged::Speculative as _},
 };
+
+/// A syn lookahead can stop inside an invisible group. Only copy a range
+/// when both ends are whole token-tree boundaries.
+fn whole_tokens<'a>(mut cursor: Cursor<'a>, end: Cursor<'a>) -> Option<TokenStream> {
+    let mut tokens = TokenStream::new();
+    while cursor < end {
+        let (token, next) = cursor.token_tree()?;
+        tokens.extend([token]);
+        cursor = next;
+    }
+    (cursor == end).then_some(tokens)
+}
 
 /// Let syn distinguish comparison operators, generic arguments and closure
 /// parameters in name-value expressions. Only commit a complete entry so that
@@ -11,15 +24,22 @@ use syn::{
 pub(super) fn parse_entry(input: ParseStream<'_>) -> Result<Meta> {
     let entry = input.fork();
     let mut meta = entry.parse::<Meta>()?;
+    // An empty `$vis` fragment can follow the value, even at end of input.
+    while let Some((inner, ..)) = entry.cursor().group(Delimiter::None)
+        && inner.eof()
+    {
+        entry.parse::<TokenTree>()?;
+    }
     if !entry.is_empty() {
+        let end = entry.cursor();
         entry.parse::<Token![,]>()?;
-        // syn only tries a literal in isolation at the end of an attribute.
-        // A comma can leave a sign or an invisible macro group around it.
-        if let Meta::NameValue(pair) = &mut meta
+        // syn recognizes some literals only at end of input. Parse the
+        // original entry in isolation so empty macro fragments survive.
+        if let Meta::NameValue(pair) = &meta
             && matches!(pair.value, Expr::Unary(_) | Expr::Group(_))
-            && let Ok(literal) = syn::parse2::<ExprLit>(pair.value.to_token_stream())
+            && let Some(raw) = whole_tokens(input.cursor(), end)
         {
-            pair.value = Expr::Lit(literal);
+            meta = syn::parse2(raw)?;
         }
     }
     input.advance_to(&entry);
@@ -35,7 +55,7 @@ fn skip_angle_group(input: ParseStream<'_>, in_expression: bool) -> Result<bool>
     let mut depth = 1usize;
     let mut sibling_end = None;
     while !input.is_empty() {
-        if input.peek(Token![->]) {
+        if !input.peek(syn::token::Group) && input.peek(Token![->]) {
             input.parse::<Token![->]>()?;
         } else if let TokenTree::Punct(punct) = input.parse::<TokenTree>()? {
             match punct.as_char() {
@@ -44,7 +64,12 @@ fn skip_angle_group(input: ParseStream<'_>, in_expression: bool) -> Result<bool>
                     // A comma inside closure parameters must not replace the
                     // boundary of the enclosing name-value expression.
                     let entry = input.fork();
-                    if matches!(parse_entry(&entry), Ok(Meta::NameValue(_))) {
+                    if let Ok(Meta::NameValue(pair)) = parse_entry(&entry) {
+                        // A complete closure is a sibling, even if its body
+                        // compares against an absolute path (`a > ::LOW`).
+                        if in_expression && matches!(pair.value, Expr::Closure(_)) {
+                            return Ok(false);
+                        }
                         sibling_end = Some(entry.cursor());
                     }
                 },
@@ -84,7 +109,7 @@ fn skip_angle_group(input: ParseStream<'_>, in_expression: bool) -> Result<bool>
 fn skip_closure_inputs(input: ParseStream<'_>, prefix: Option<&TokenStream>) -> Result<()> {
     input.parse::<Token![|]>()?;
     let mut params = TokenStream::new();
-    while !input.peek(Token![|]) {
+    while input.peek(syn::token::Group) || !input.peek(Token![|]) {
         params.extend([input.parse::<TokenTree>()?]);
     }
     input.parse::<Token![|]>()?;
@@ -112,6 +137,14 @@ pub(super) fn take_chunk(input: ParseStream<'_>, kind: Chunk) -> Result<TokenStr
     let mut closure_start = false;
     let mut in_expression = matches!(kind, Chunk::Guard);
     while !input.is_empty() {
+        // Punctuation lookahead sees through macro fragments. Keep the
+        // entire fragment, including its invisible delimiters, as one token.
+        if input.peek(syn::token::Group) {
+            tokens.extend([input.parse::<TokenTree>()?]);
+            after_literal = false;
+            closure_start = false;
+            continue;
+        }
         if input.peek(Token![,]) {
             input.parse::<Token![,]>()?;
             break;
@@ -127,11 +160,9 @@ pub(super) fn take_chunk(input: ParseStream<'_>, kind: Chunk) -> Result<TokenStr
             } else {
                 skip_closure_inputs(&ahead, (!closure_start).then_some(&tokens)).is_ok()
             };
-            if complete {
-                // Copy the original tokens, including punctuation spacing.
-                while input.cursor() != ahead.cursor() {
-                    tokens.extend([input.parse::<TokenTree>()?]);
-                }
+            if complete && let Some(chunk) = whole_tokens(input.cursor(), ahead.cursor()) {
+                tokens.extend(chunk);
+                input.advance_to(&ahead);
                 after_literal = false;
                 closure_start = !angle;
                 continue;
@@ -320,6 +351,41 @@ mod tests {
                 "last"
             ]
         );
+    }
+
+    #[test]
+    fn forwarded_fragments_stay_in_one_raw_group() {
+        use proc_macro2::Group;
+
+        for fragment in [
+            quote!(|a, b| a + b),
+            quote!(<T as Trait>::VALUE),
+            quote!(, hidden),
+            quote!(),
+        ] {
+            let group = Group::new(Delimiter::None, fragment.clone());
+            let mut chunks = split(quote!(#group, keep));
+            let mut guard = chunks.next().unwrap().into_iter();
+            let Some(TokenTree::Group(raw)) = guard.next() else {
+                panic!("missing group for {fragment}");
+            };
+            assert_eq!(raw.delimiter(), Delimiter::None);
+            assert_eq!(raw.stream().to_string(), fragment.to_string());
+            assert!(guard.next().is_none());
+            assert_eq!(chunks.next().unwrap().to_string(), "keep");
+            assert!(chunks.next().is_none());
+        }
+    }
+
+    #[test]
+    fn speculative_turbofish_cannot_end_inside_a_fragment() {
+        let path = proc_macro2::Group::new(Delimiter::None, quote!(<T as Trait>::VALUE));
+        // Lookahead sees `::<`, but its matching `>` is inside the path.
+        let guard = quote!(prefix::#path);
+        let mut chunks = split(quote!(#guard, keep));
+        assert_eq!(chunks.next().unwrap().to_string(), guard.to_string());
+        assert_eq!(chunks.next().unwrap().to_string(), "keep");
+        assert!(chunks.next().is_none());
     }
 
     #[test]

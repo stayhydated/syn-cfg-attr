@@ -46,9 +46,10 @@ fn main() -> syn::Result<()> {
 and reports malformed nested entries as `syn::Error`. The returned
 `ExpandedAttr` values expose preserved conditions and parse list arguments for
 both direct and nested attributes. Name-value expressions such as `answer = 1 < 2`
-stay separate from the next attribute. Signed literals and literals forwarded
-by macros retain their `syn::Expr::Lit` form before a comma. Raw identifiers
-such as `r#cfg_attr` and `r#all` work like their ordinary spellings.
+stay separate from the next attribute. Signed literals and macro fragments
+have the same `syn::Meta` representation as in a direct attribute, even before
+a comma. Raw identifiers such as `r#cfg_attr` and `r#all` work like their
+ordinary spellings.
 
 Use `condition()` to forward preserved guards as Rust tokens, or
 `parse_condition()` and `CfgPredicate::evaluate` with configuration supplied by

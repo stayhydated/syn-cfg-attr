@@ -71,12 +71,18 @@ fn main() -> syn::Result<()> {
         println!("  find_attribute kept koruma({})", koruma.name);
     }
 
-    let missing_guard: Vec<Attribute> = vec![parse_quote!(
-        #[cfg_attr(unix, cfg_attr(, koruma(skip)))]
-    )];
-    for expanded in missing_guard.try_find_attribute("koruma")? {
+    println!("\nFallible expansion preserves invalid guards for later diagnostics");
+    let invalid_guards: Vec<Attribute> = vec![
+        parse_quote!(#[cfg_attr(unix, cfg_attr(, koruma(skip)))]),
+        parse_quote!(#[cfg_attr(x < y, koruma(guarded), test = |a, b| a > ::LOW)]),
+    ];
+    for expanded in invalid_guards.try_find_attribute("koruma")? {
         if let Err(error) = expanded.parse_condition() {
-            println!("  parse_condition reported: {error}");
+            let koruma = expanded.parse_args::<KorumaAttr>()?;
+            println!(
+                "  parse_condition reported {error} for koruma({})",
+                koruma.name
+            );
         }
     }
 

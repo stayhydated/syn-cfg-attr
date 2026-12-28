@@ -35,10 +35,11 @@ even when that entry has another name.
 
 For a name-value attribute, match `syn::Meta::NameValue` on the direct
 attribute's `meta` field or the nested result's `attr` field.
-Signed literals and literals forwarded by macros keep their
-`syn::Expr::Lit` representation even when another entry follows. For example,
-`priority = -1` has the same metadata in `#[priority = -1]` and
-`#[cfg_attr(unix, priority = -1, other)]`.
+For example, `priority = -1` has the same `syn::Expr::Lit` value in
+`#[priority = -1]` and `#[cfg_attr(unix, priority = -1, other)]`.
+When `macro_rules!` forwards an expression followed by an empty visibility
+fragment, `syn` can preserve the expression as a `syn::Expr::Group`.
+Handle that group the same way in both forms.
 
 ## Understand recursive expansion
 

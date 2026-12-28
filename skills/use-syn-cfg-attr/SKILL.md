@@ -62,8 +62,9 @@ Match `ExpandedAttr` when the consumer needs the direct `Attribute`, nested
 the immediate nested wrapper rather than the outer source attribute; use the
 combined `condition` for the complete guard.
 
-For name-value metadata, match signed and macro-forwarded literals as
-`syn::Expr::Lit` in both direct and nested entries, even before a comma.
+Use the same `syn::Meta::NameValue` handling for direct and nested entries.
+Signed literals such as `-1` parse as `syn::Expr::Lit`. A macro-forwarded
+expression can retain an invisible `syn::Expr::Group` in either form.
 
 ## Preserve or evaluate conditions
 

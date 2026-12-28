@@ -43,10 +43,11 @@ Replacing the broken comparison with `bad = || |x, y, z| x +` keeps the same
 two attributes. The parameter `y` belongs to the inner closure and never
 appears in the results.
 
-Both expansion modes preserve malformed guards such as `x < y` for
-`parse_condition()` to diagnose. If a guard looks like a generic path such as
-`Type<A, Item = T>::VALUE`, the comma inside the angle brackets stays in the
-guard. It does not start a new attribute.
+Both expansion modes preserve malformed guards for `parse_condition()` to
+diagnose. In `#[cfg_attr(x < y, good, n = |a, b| a > ::LOW, last)]`, all three
+entries keep the guard `x < y`. The `>` belongs to the closure. In a guard
+like `Type<A, Item = T>::VALUE`, the comma inside the angle brackets stays
+in the guard.
 
 ## Handle later parsing errors
 

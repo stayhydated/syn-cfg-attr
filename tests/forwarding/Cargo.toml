@@ -1,0 +1,14 @@
+# Keep this compiler fixture out of the published crate's dependency graph.
+[workspace]
+
+[package]
+name = "forwarding"
+edition = "2024"
+publish = false
+
+[lib]
+proc-macro = true
+
+[dependencies]
+syn = "3"
+syn-cfg-attr = { path = "../.." }
