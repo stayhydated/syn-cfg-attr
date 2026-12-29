@@ -7,15 +7,15 @@ resolver = "3"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 rust-version = "1.101.0"
-version = "0.6.0"
+version = "0.6.1"
 
 [workspace.dependencies]
 anyhow = "1.0.105"
 clap = "4.6.10"
 dioxus = { default-features = false, version = "=0.7.10" }
-stayhydated-dioxus = { git = "https://github.com/stayhydated/shared", rev = "57b5f675f5bea930e0583c14f6cb0c222d57c887" }
-stayhydated-site = { git = "https://github.com/stayhydated/shared", rev = "57b5f675f5bea930e0583c14f6cb0c222d57c887" }
-stayhydated-xtask = { git = "https://github.com/stayhydated/shared", rev = "57b5f675f5bea930e0583c14f6cb0c222d57c887" }
+stayhydated-dioxus = { git = "https://github.com/stayhydated/shared", rev = "46cebf655dca7e61e386fecf266c5abe4a356efb" }
+stayhydated-site = { git = "https://github.com/stayhydated/shared", rev = "46cebf655dca7e61e386fecf266c5abe4a356efb" }
+stayhydated-xtask = { git = "https://github.com/stayhydated/shared", rev = "46cebf655dca7e61e386fecf266c5abe4a356efb" }
 web = { path = "web" }
 
 [package]
