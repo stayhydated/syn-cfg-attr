@@ -50,8 +50,9 @@
 //!   caller-provided `cfg` option state.
 //! - Fallible helpers report nested entries that cannot be parsed as
 //!   [`syn::Meta`]. Name-value entries use the same expression grammar as
-//!   direct attributes, including comparisons and closures. Signed literals
-//!   retain the same [`syn::Meta`] representation before a comma.
+//!   direct attributes, including comparisons and closures. A following comma
+//!   preserves the direct [`syn::Meta`] representation of signed literals and
+//!   macro fragments, including invisible [`syn::Expr::Group`] delimiters.
 //! - [`ExpandedAttr::parse_args`] mirrors `syn` list-style attribute parsing for
 //!   both direct and nested attributes.
 
@@ -208,7 +209,7 @@ fn parse_cfg_predicate_list(input: ParseStream<'_>) -> Result<Vec<CfgPredicate>>
 }
 
 /// Represents an attribute that might have been extracted from a `#[cfg_attr(...)]`.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub enum ExpandedAttr {
     /// A standard attribute written directly on the item, such as `#[foo(...)]`.
     Direct(Attribute),
@@ -295,7 +296,8 @@ pub trait AttributeHelpers {
     /// This recursively processes nested `cfg_attr` and returns both direct attributes
     /// and attributes found inside `cfg_attr`, wrapped in [`ExpandedAttr`].
     /// Best-effort expansion skips nested entries that cannot be parsed as [`Meta`].
-    /// In `cfg_attr(unix, bad = x <, good, n = 3 >= 1)` it keeps both `good` and `n`.
+    /// In `cfg_attr(unix, bad = x <, good, test = |a, b| a > ::LOW)` it keeps both
+    /// `good` and the complete `test` closure.
     /// A broken closure body in `cfg_attr(unix, bad = || |x, y, z| x +, good)`
     /// yields only `good`, even when a parameter looks like an attribute.
     /// Use [`try_flattened_attributes`](Self::try_flattened_attributes) to report malformed entries.
@@ -589,6 +591,10 @@ mod tests {
             quote!(3 >> 1),
             quote!(high > (low + 1)),
             quote!(bits >> 2),
+            quote!(|left, right| left >= right),
+            quote!(|left, right| left > (right + 1)),
+            quote!(|left, right| left > ::LOW),
+            quote!(|value, shift| value >> shift),
         ] {
             let direct: Attribute = parse_quote!(#[number = #value]);
             let invalid_guard: Vec<Attribute> = vec![parse_quote!(
@@ -695,8 +701,31 @@ mod tests {
     }
 
     #[test]
-    fn signed_literals_match_direct_metadata_at_every_boundary() {
-        for value in [quote!(-1), quote!(-1.25f64), quote!(-LIMIT), quote!(-1 + 2)] {
+    fn literals_match_direct_metadata_at_every_boundary() {
+        use proc_macro2::{Delimiter, Group};
+
+        // Macro expansion can wrap a forwarded fragment in invisible delimiters.
+        let number = Group::new(Delimiter::None, quote!(42));
+        let string = Group::new(Delimiter::None, quote!("forwarded"));
+        let negative = Group::new(Delimiter::None, quote!(-1));
+        let expression = Group::new(Delimiter::None, quote!(1 + 2));
+        let empty = Group::new(Delimiter::None, TokenStream::new());
+        let forwarded = Group::new(Delimiter::None, quote!(#number #empty));
+        for value in [
+            quote!(-1),
+            quote!(-1.25f64),
+            quote!(-LIMIT),
+            quote!(-1 + 2),
+            quote!(#string),
+            quote!(#number),
+            quote!(-#number),
+            quote!(#negative),
+            quote!(#expression),
+            quote!(#number + 1),
+            quote!(#number #empty),
+            quote!(-1 #empty),
+            quote!(#forwarded),
+        ] {
             let direct: Attribute = parse_quote!(#[n = #value]);
             let attrs: Vec<Attribute> = vec![
                 parse_quote!(#[cfg_attr(a, n = #value)]),
@@ -712,7 +741,7 @@ mod tests {
                     let ExpandedAttr::Nested { attr, .. } = entry else {
                         panic!("expected nested metadata");
                     };
-                    assert_eq!(attr, direct.meta);
+                    assert_eq!(attr, direct.meta, "{value:?}");
                 }
             }
         }
@@ -776,9 +805,9 @@ mod tests {
         ];
 
         // The malformed closure precedes another error and follows a match.
-        let first = attrs.try_flattened_attributes().err().unwrap().to_string();
+        let first = attrs.try_flattened_attributes().unwrap_err().to_string();
         for name in ["foo", "absent"] {
-            let error = attrs.try_find_attribute(name).err().unwrap();
+            let error = attrs.try_find_attribute(name).unwrap_err();
             assert_eq!(error.to_string(), first);
         }
 
@@ -1079,8 +1108,7 @@ mod tests {
 
         let error = attrs
             .try_flattened_attributes()
-            .err()
-            .expect("fallible flatten reports malformed cfg_attr");
+            .expect_err("fallible flatten reports malformed cfg_attr");
         assert!(
             error
                 .to_string()

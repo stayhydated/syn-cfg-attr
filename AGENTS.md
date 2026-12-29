@@ -52,6 +52,7 @@ Choose the check for the edited surface:
 | Change | Check |
 | --- | --- |
 | Expansion, predicates, or splitter | `cargo test -p syn-cfg-attr --lib --locked` with a focused test filter when useful. |
+| Macro forwarding | `just test` compiles the standalone procedural macro assertions in `tests/forwarding/` after the workspace tests. |
 | Property suites, including splitter boundaries | `cargo test -p syn-cfg-attr --lib --locked`. They default to 64 cases per property; `PROPTEST_CASES=512` increases the local budget and `PROPTEST_RNG_SEED` replays a chosen seed. |
 | Runnable example | `cargo run -p syn-cfg-attr --example usage --locked`. |
 | Rustdoc examples | `cargo test -p syn-cfg-attr --doc --locked`. |

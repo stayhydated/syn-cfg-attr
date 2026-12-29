@@ -29,21 +29,25 @@ the other parseable entries:
 # use syn::{Attribute, parse_quote};
 # use syn_cfg_attr::AttributeHelpers;
 let attrs: Vec<Attribute> = vec![parse_quote!(
-    #[cfg_attr(feature = "broken", bad = x <, serde(default), number = 3 >= 1)]
+    #[cfg_attr(feature = "broken", bad = x <, serde(default), test = |a, b| a >= b)]
 )];
 let kept = attrs.flattened_attributes();
 assert_eq!(kept.len(), 2);
 assert!(kept[0].is_ident("serde"));
-assert!(kept[1].is_ident("number"));
+assert!(kept[1].is_ident("test"));
 ```
 
 The incomplete comparison `bad = x <` is skipped. Both remaining attributes
-keep their original guard. The same two attributes remain if you replace the
-broken comparison with `bad = || |x, y, z| x +`. The parameter `y` belongs to
-the inner closure and never appears in the results.
+keep their original guard, and the entire closure belongs to `test`.
+Replacing the broken comparison with `bad = || |x, y, z| x +` keeps the same
+two attributes. The parameter `y` belongs to the inner closure and never
+appears in the results.
 
-Both expansion modes preserve malformed guards such as `x < y` for
-`parse_condition()` to diagnose.
+Both expansion modes preserve malformed guards for `parse_condition()` to
+diagnose. In `#[cfg_attr(x < y, good, n = |a, b| a > ::LOW, last)]`, all three
+entries keep the guard `x < y`. The `>` belongs to the closure. In a guard
+like `Type<A, Item = T>::VALUE`, the comma inside the angle brackets stays
+in the guard.
 
 ## Handle later parsing errors
 

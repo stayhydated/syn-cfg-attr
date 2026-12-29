@@ -6,6 +6,7 @@ default:
 fmt:
     cargo sort-derives
     cargo fmt
+    cargo fmt --manifest-path tests/forwarding/Cargo.toml
     taplo fmt
     rumdl fmt .
 
@@ -19,6 +20,7 @@ quality:
 
 clippy:
     cargo clippy --workspace --all-features --all-targets --locked -- -D warnings
+    cargo clippy --manifest-path tests/forwarding/Cargo.toml --tests --offline -- -D warnings
 
 check:
     cargo check --workspace --all-features --all-targets --locked
@@ -26,6 +28,8 @@ check:
 test:
     cargo test --workspace --all-features --all-targets --locked
     cargo test --workspace --all-features --doc --locked
+    # Compile the macro_rules! assertions using dependencies fetched above.
+    cargo check --manifest-path tests/forwarding/Cargo.toml --tests --offline
 
 cov:
     cargo llvm-cov --workspace --all-features --all-targets --locked

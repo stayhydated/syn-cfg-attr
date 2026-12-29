@@ -33,6 +33,14 @@ Lookup collects only matching attributes in source order. It still parses
 nested entries, so `try_find_attribute("serde")` can report malformed metadata
 even when that entry has another name.
 
+For a name-value attribute, match `syn::Meta::NameValue` on the direct
+attribute's `meta` field or the nested result's `attr` field.
+For example, `priority = -1` has the same `syn::Expr::Lit` value in
+`#[priority = -1]` and `#[cfg_attr(unix, priority = -1, other)]`.
+When `macro_rules!` forwards an expression followed by an empty visibility
+fragment, `syn` can preserve the expression as a `syn::Expr::Group`.
+Handle that group the same way in both forms.
+
 ## Understand recursive expansion
 
 Expansion recognizes both `cfg_attr` and `r#cfg_attr` at every level. A qualified

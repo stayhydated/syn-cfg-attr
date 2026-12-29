@@ -46,16 +46,18 @@ fn main() -> syn::Result<()> {
 and reports malformed nested entries as `syn::Error`. The returned
 `ExpandedAttr` values expose preserved conditions and parse list arguments for
 both direct and nested attributes. Name-value expressions such as `answer = 1 < 2`
-stay separate from the next attribute. A signed literal such as `n = -1` has
-the same metadata with or without a trailing comma. Raw identifiers such as
-`r#cfg_attr` and `r#all` work like their ordinary spellings.
+stay separate from the next attribute. Signed literals and macro fragments
+have the same `syn::Meta` representation as in a direct attribute, even before
+a comma. Raw identifiers such as `r#cfg_attr` and `r#all` work like their
+ordinary spellings.
 
 Use `condition()` to forward preserved guards as Rust tokens, or
 `parse_condition()` and `CfgPredicate::evaluate` with configuration supplied by
 your tool. An empty inner guard still fails `parse_condition()` after expansion.
 The best-effort `find_attribute` and `flattened_attributes` helpers skip malformed
-entries. For example, `bad = x <, good, n = 3 >= 1` keeps both `good` and `n`.
-In `bad = || |x, y, z| x +, good`, the helpers skip the entire broken closure.
+entries. For example, `bad = x <, good, test = |a, b| a >= b` keeps both `good`
+and `test`. In `bad = || |x, y, z| x +, good`, the helpers skip the entire
+broken closure.
 Prefer the fallible helpers when diagnostics matter.
 
 The [complete example][example] shows recursive expansion,
